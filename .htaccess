@@ -1,0 +1,12 @@
+RewriteEngine On
+RewriteBase /Smart%20gas%20cylinder%20and%20water%20bottle%20exchange%20system/
+
+# Allow direct access to public folder (images, CSS, JS, etc.)
+RewriteCond %{REQUEST_URI} ^/Smart%20gas%20cylinder%20and%20water%20bottle%20exchange%20system/public/ [OR]
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# Redirect all other requests to index.php
+RewriteRule ^(.*)$ index.php [QSA,L]
+

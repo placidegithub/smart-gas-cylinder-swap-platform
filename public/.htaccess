@@ -1,0 +1,4 @@
+# Allow video and image files to be served
+<FilesMatch "\.(mp4|webm|ogg|jpg|jpeg|png|gif|svg|webp)$">
+    Header set Cache-Control "max-age=31536000, public"
+</FilesMatch>
