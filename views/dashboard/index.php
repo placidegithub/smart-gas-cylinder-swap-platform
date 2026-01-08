@@ -278,6 +278,55 @@ function getImagePaths($baseUrl, $imageName, $fallbackUrl) {
     </div>
 </div>
 
+<?php if (($user['role'] ?? '') === 'platform_admin'): ?>
+<!-- Admin Section -->
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card shadow-sm border-0" style="border-left: 4px solid #dc3545 !important;">
+            <div class="card-header bg-white border-0 pb-0">
+                <h5 class="mb-0">
+                    <i class="bi bi-shield-check text-danger"></i> Platform Administration
+                </h5>
+            </div>
+            <div class="card-body">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <a href="<?= $baseUrl ?>/users/create" class="text-decoration-none">
+                            <div class="p-3 border rounded hover-card h-100" style="cursor: pointer;">
+                                <div class="d-flex align-items-center">
+                                    <div class="bg-danger bg-opacity-10 rounded p-3 me-3">
+                                        <i class="bi bi-person-plus text-danger" style="font-size: 1.5rem;"></i>
+                                    </div>
+                                    <div>
+                                        <h6 class="mb-1">Create User Account</h6>
+                                        <small class="text-muted">Add new staff, company admin, or platform admin</small>
+                                    </div>
+                                </div>
+                            </div>
+                        </a>
+                    </div>
+                    <div class="col-md-6">
+                        <a href="<?= $baseUrl ?>/users/list" class="text-decoration-none">
+                            <div class="p-3 border rounded hover-card h-100" style="cursor: pointer;">
+                                <div class="d-flex align-items-center">
+                                    <div class="bg-danger bg-opacity-10 rounded p-3 me-3">
+                                        <i class="bi bi-people text-danger" style="font-size: 1.5rem;"></i>
+                                    </div>
+                                    <div>
+                                        <h6 class="mb-1">View All Users</h6>
+                                        <small class="text-muted">Manage all system users and accounts</small>
+                                    </div>
+                                </div>
+                            </div>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <!-- Quick Actions & Features -->
 <div class="row g-4">
     <div class="col-lg-8">

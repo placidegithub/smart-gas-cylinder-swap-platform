@@ -73,7 +73,9 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
         </button>
         <div class="collapse navbar-collapse" id="navbarNav">
             <ul class="navbar-nav ms-auto">
-                <?php if (!empty($_SESSION[\App\Config::SESSION_USER_KEY])): ?>
+                <?php if (!empty($_SESSION[\App\Config::SESSION_USER_KEY])): 
+                    $currentUser = $_SESSION[\App\Config::SESSION_USER_KEY];
+                ?>
                     <li class="nav-item">
                         <a class="nav-link" href="<?= $baseUrl ?>/dashboard">Dashboard</a>
                     </li>
@@ -83,6 +85,21 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                     <li class="nav-item">
                         <a class="nav-link" href="<?= $baseUrl ?>/vouchers/redeem">Redeem Voucher</a>
                     </li>
+                    <?php if ($currentUser['role'] === 'platform_admin'): ?>
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle" href="#" id="adminDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                <i class="bi bi-shield-check"></i> Admin
+                            </a>
+                            <ul class="dropdown-menu" aria-labelledby="adminDropdown">
+                                <li><a class="dropdown-item" href="<?= $baseUrl ?>/users/create">
+                                    <i class="bi bi-person-plus"></i> Create User
+                                </a></li>
+                                <li><a class="dropdown-item" href="<?= $baseUrl ?>/users/list">
+                                    <i class="bi bi-people"></i> All Users
+                                </a></li>
+                            </ul>
+                        </li>
+                    <?php endif; ?>
                     <li class="nav-item">
                         <a class="nav-link" href="<?= $baseUrl ?>/logout">Logout</a>
                     </li>

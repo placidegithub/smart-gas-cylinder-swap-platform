@@ -65,6 +65,15 @@ class VoucherController extends BaseController
             return;
         }
 
+        // Validate phone number format
+        // Rwanda format: +250 followed by exactly 9 digits (total 13 characters)
+        // Example: +250788123456
+        if (!preg_match('/^\+250[0-9]{9}$/', $customerPhone)) {
+            $_SESSION['voucher_error'] = 'Invalid phone number format. Please use Rwanda format: +250 followed by 9 digits (e.g., +250788123456).';
+            $this->redirect('/vouchers/create?company_id=' . $companyId);
+            return;
+        }
+
         // Email is recommended but not required
         if ($customerEmail && !filter_var($customerEmail, FILTER_VALIDATE_EMAIL)) {
             $_SESSION['voucher_error'] = 'Invalid email address format.';

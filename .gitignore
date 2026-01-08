@@ -1,0 +1,77 @@
+# Sensitive Configuration Files
+src/config.php
+
+# Logs
+logs/
+*.log
+!logs/.gitkeep
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Database files
+*.sql
+!database_schema.sql
+!create_database.sql
+
+# Test files
+test_*.php
+debug_*.php
+diagnose_*.php
+verify_*.php
+preview_*.sql
+check_*.sql
+fix_*.sql
+FIX_*.sql
+
+# Generated QR Codes
+public/qr_codes/*.png
+public/qr_codes/*.jpg
+
+# Vendor directory (can be regenerated with composer)
+# Uncomment if you want to exclude vendor
+# vendor/
+
+# IDE and Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.backup
+
+# OS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Desktop.ini
+
+# Composer
+composer.phar
+/vendor/
+
+# Node modules (if any)
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Build files
+dist/
+build/
+
+# Cache
+cache/
+*.cache
+

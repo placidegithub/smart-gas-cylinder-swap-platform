@@ -29,6 +29,11 @@ $router->post('/vouchers/redeem', 'VoucherController@redeem', true);
 $router->get('/vouchers/view', 'VoucherController@view', true);
 $router->get('/vouchers/list', 'VoucherController@list', true);
 
+// User management routes (platform admin only)
+$router->get('/users/create', 'UserController@createForm', true);
+$router->post('/users/create', 'UserController@create', true);
+$router->get('/users/list', 'UserController@list', true);
+
 // Simple router dispatch
 $router->dispatch($_SERVER['REQUEST_URI'], $_SERVER['REQUEST_METHOD']);
 

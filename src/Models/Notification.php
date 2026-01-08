@@ -99,5 +99,67 @@ class Notification
         
         return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
+
+    /**
+     * Find notification by Twilio MessageSid (stored in provider_response)
+     */
+    public static function findByTwilioSid(string $messageSid): ?array
+    {
+        $pdo = Database::connection();
+        
+        $stmt = $pdo->prepare('
+            SELECT * FROM notifications 
+            WHERE channel = "sms" 
+            AND provider_response LIKE :pattern
+            ORDER BY created_at DESC 
+            LIMIT 1
+        ');
+        
+        $stmt->execute(['pattern' => '%' . $messageSid . '%']);
+        $result = $stmt->fetch(PDO::FETCH_ASSOC);
+        
+        return $result ?: null;
+    }
+
+    /**
+     * Update notification delivery status from webhook
+     */
+    public static function updateDeliveryStatus(int $notificationId, string $status, ?string $errorCode = null, ?string $errorMessage = null): bool
+    {
+        $pdo = Database::connection();
+        
+        // Map Twilio status to our status
+        $statusMap = [
+            'queued' => 'pending',
+            'sending' => 'pending',
+            'sent' => 'sent',
+            'delivered' => 'delivered',
+            'undelivered' => 'failed',
+            'failed' => 'failed',
+        ];
+        
+        $mappedStatus = $statusMap[$status] ?? $status;
+        
+        $providerResponse = sprintf(
+            'Status: %s%s%s',
+            $status,
+            $errorCode ? ', Error Code: ' . $errorCode : '',
+            $errorMessage ? ', Error: ' . $errorMessage : ''
+        );
+        
+        $stmt = $pdo->prepare('
+            UPDATE notifications 
+            SET status = :status, 
+                provider_response = CONCAT(COALESCE(provider_response, ""), " | ", :provider_response),
+                sent_at = CASE WHEN :status IN ("sent", "delivered") AND sent_at IS NULL THEN NOW() ELSE sent_at END
+            WHERE id = :id
+        ');
+        
+        return $stmt->execute([
+            'id' => $notificationId,
+            'status' => $mappedStatus,
+            'provider_response' => $providerResponse,
+        ]);
+    }
 }
 

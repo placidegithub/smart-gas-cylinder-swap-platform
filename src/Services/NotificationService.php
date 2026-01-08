@@ -159,13 +159,27 @@ class NotificationService
             // Initialize Twilio client
             $twilio = new TwilioClient(Config::TWILIO_SID, Config::TWILIO_AUTH_TOKEN);
 
+            // Build status callback URL for delivery tracking
+            // NOTE: For webhooks to work, you need a publicly accessible URL
+            // Use ngrok or similar for localhost: ngrok http 80
+            $statusCallbackUrl = self::getStatusCallbackUrl();
+
+            // Prepare message options
+            $messageOptions = [
+                'from' => $fromNumber, // From (must be Twilio number or verified number)
+                'body' => $message,
+            ];
+            
+            // Only include statusCallback if we have a valid public URL
+            // (Twilio rejects localhost URLs)
+            if ($statusCallbackUrl !== null) {
+                $messageOptions['statusCallback'] = $statusCallbackUrl;
+            }
+
             // Send SMS using Twilio SDK
             $twilioMessage = $twilio->messages->create(
                 $phone, // To
-                [
-                    'from' => $fromNumber, // From (must be Twilio number or verified number)
-                    'body' => $message,
-                ]
+                $messageOptions
             );
 
             // Success - update notification status
@@ -373,6 +387,32 @@ class NotificationService
             $error
         );
         file_put_contents($errorLog, $errorMsg, FILE_APPEND);
+    }
+
+    /**
+     * Get status callback URL for Twilio webhooks
+     * NOTE: This must be a publicly accessible URL for webhooks to work
+     * For localhost, use ngrok: ngrok http 80
+     */
+    private static function getStatusCallbackUrl(): ?string
+    {
+        // Try to get full URL from server
+        $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+        $basePath = Config::BASE_URL;
+        
+        // For localhost, return null - Twilio rejects localhost URLs
+        // User must use ngrok or deploy to production for webhooks to work
+        if (strpos($host, 'localhost') !== false || 
+            strpos($host, '127.0.0.1') !== false ||
+            strpos($host, '::1') !== false) {
+            return null; // Don't include statusCallback for localhost
+        }
+        
+        // Construct full URL for production/public servers
+        $callbackUrl = $protocol . '://' . $host . $basePath . '/webhook/twilio-sms-status';
+        
+        return $callbackUrl;
     }
 
     /**

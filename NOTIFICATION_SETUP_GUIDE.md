@@ -65,8 +65,8 @@ Twilio Trial accounts can **only send SMS to verified numbers**.
 Open `src/config.php` and update the Twilio settings:
 
 ```php
-public const TWILIO_SID = 'AC4dfe1aaef57660a6843e58ff2af15743';  // Your Account SID (already set)
-public const TWILIO_AUTH_TOKEN = 'b4e547ba8d724ecca8131b8be9dbcd9d';  // Your Auth Token (already set)
+public const TWILIO_SID = 'YOUR_TWILIO_SID_HERE';  // Your Account SID from Twilio Console
+public const TWILIO_AUTH_TOKEN = 'YOUR_TWILIO_AUTH_TOKEN_HERE';  // Your Auth Token from Twilio Console
 public const TWILIO_FROM_NUMBER = '+15017122661';  // ⚠️ REPLACE with your Twilio trial number!
 ```
 

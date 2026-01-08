@@ -12,6 +12,12 @@ class Voucher
         $pdo = Database::connection();
         $voucherId = self::generateUUID();
         
+        // Get current database time and calculate expiration date
+        // Using database time ensures consistency and avoids timezone issues
+        $dbTimeResult = $pdo->query('SELECT NOW() as db_now, DATE_ADD(NOW(), INTERVAL 30 DAY) as expires_at')->fetch(PDO::FETCH_ASSOC);
+        $expiresAt = $dbTimeResult['expires_at'];
+        
+        // Insert with the calculated expiration date
         $stmt = $pdo->prepare('
             INSERT INTO swap_vouchers (
                 id, user_id, company_id, cylinder_type_id, source_branch_id,
@@ -21,8 +27,6 @@ class Voucher
                 :deposited_cylinder_id, :qr_code_data, :status, :expires_at, :created_by_user_id
             )
         ');
-        
-        $expiresAt = date('Y-m-d H:i:s', strtotime('+30 days'));
         
         $stmt->execute([
             'id' => $voucherId,

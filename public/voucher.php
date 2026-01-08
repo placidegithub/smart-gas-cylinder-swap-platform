@@ -142,44 +142,72 @@ $statusColors = [
                 <hr>
                 
                 <div class="text-start">
-                    <h6 class="text-primary mb-3">Customer Information</h6>
-                    <p><strong>Customer Name:</strong> <?= htmlspecialchars($voucher['customer_name'] ?? 'N/A') ?></p>
-                    <p><strong>Phone Number:</strong> <?= htmlspecialchars($voucher['customer_phone'] ?? 'N/A') ?></p>
+                    <h5 class="text-center mb-4"><strong>Voucher Details / Customer Receipt</strong></h5>
                     
-                    <hr>
-                    
-                    <h6 class="text-primary mb-3">Voucher Details</h6>
-                    <p><strong>Voucher ID:</strong> <code><?= htmlspecialchars($voucher['id']) ?></code></p>
-                    <p><strong>Company:</strong> <?= htmlspecialchars($voucher['company_name'] ?? 'N/A') ?></p>
-                    <p><strong>Cylinder Type:</strong> <?= htmlspecialchars($voucher['cylinder_type_name'] ?? 'N/A') ?>
-                        <?php if (!empty($voucher['capacity_kg'])): ?>
-                            (<?= htmlspecialchars($voucher['capacity_kg']) ?>kg)
-                        <?php endif; ?>
-                    </p>
-                    <p><strong>Source Branch:</strong> <?= htmlspecialchars($voucher['source_branch_name'] ?? 'N/A') ?></p>
-                    <?php if (!empty($voucher['source_district'])): ?>
-                        <p><strong>Source District:</strong> <?= htmlspecialchars($voucher['source_district']) ?></p>
-                    <?php endif; ?>
-                    
-                    <hr>
-                    
-                    <h6 class="text-primary mb-3">Status & Validity</h6>
-                    <p><strong>Status:</strong> 
-                        <span class="badge bg-<?= $statusColors[$voucher['status']] ?? 'secondary' ?>">
-                            <?= strtoupper($voucher['status']) ?>
-                        </span>
-                    </p>
-                    <p><strong>Created:</strong> <?= date('F j, Y g:i A', strtotime($voucher['created_at'])) ?></p>
-                    <p><strong>Expires:</strong> <?= date('F j, Y', strtotime($voucher['expires_at'])) ?></p>
-                    
-                    <?php if ($voucher['status'] === 'used' && !empty($voucher['destination_branch_name'])): ?>
-                        <hr>
-                        <h6 class="text-success mb-3">Redemption Information</h6>
-                        <p><strong>Redeemed At:</strong> <?= htmlspecialchars($voucher['destination_branch_name']) ?></p>
-                        <?php if (!empty($voucher['redeemed_at'])): ?>
-                            <p><strong>Redeemed On:</strong> <?= date('F j, Y g:i A', strtotime($voucher['redeemed_at'])) ?></p>
-                        <?php endif; ?>
-                    <?php endif; ?>
+                    <table class="table table-bordered table-hover">
+                        <tbody>
+                            <tr>
+                                <th style="width: 30%; background-color: #f8f9fa;">Voucher ID</th>
+                                <td><code><?= htmlspecialchars($voucher['id']) ?></code></td>
+                            </tr>
+                            <tr>
+                                <th style="background-color: #f8f9fa;">Status</th>
+                                <td>
+                                    <span class="badge bg-<?= $statusColors[$voucher['status']] ?? 'secondary' ?>">
+                                        <?= strtoupper($voucher['status']) ?>
+                                    </span>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th style="background-color: #f8f9fa;">Company</th>
+                                <td><?= htmlspecialchars($voucher['company_name'] ?? 'N/A') ?></td>
+                            </tr>
+                            <tr>
+                                <th style="background-color: #f8f9fa;">Cylinder Type</th>
+                                <td>
+                                    <?= htmlspecialchars($voucher['cylinder_type_name'] ?? 'N/A') ?>
+                                    <?php if (!empty($voucher['capacity_kg'])): ?>
+                                        (<?= htmlspecialchars($voucher['capacity_kg']) ?>kg)
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th style="background-color: #f8f9fa;">Customer</th>
+                                <td>
+                                    <?= htmlspecialchars($voucher['customer_name'] ?? 'N/A') ?><br>
+                                    <small class="text-muted"><?= htmlspecialchars($voucher['customer_phone'] ?? 'N/A') ?></small>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th style="background-color: #f8f9fa;">Source Branch</th>
+                                <td>
+                                    <?= htmlspecialchars($voucher['source_branch_name'] ?? 'N/A') ?>
+                                    <?php if (!empty($voucher['source_district'])): ?>
+                                        <br><small class="text-muted"><?= htmlspecialchars($voucher['source_district']) ?></small>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th style="background-color: #f8f9fa;">Created At</th>
+                                <td><?= date('Y-m-d H:i:s', strtotime($voucher['created_at'])) ?></td>
+                            </tr>
+                            <tr>
+                                <th style="background-color: #f8f9fa;">Expires At</th>
+                                <td><?= date('Y-m-d H:i:s', strtotime($voucher['expires_at'])) ?></td>
+                            </tr>
+                            <?php if ($voucher['status'] === 'used' && !empty($voucher['destination_branch_name'])): ?>
+                                <tr>
+                                    <th style="background-color: #f8f9fa;">Redeemed At</th>
+                                    <td>
+                                        <?= htmlspecialchars($voucher['destination_branch_name']) ?>
+                                        <?php if (!empty($voucher['redeemed_at'])): ?>
+                                            <br><small class="text-muted"><?= date('Y-m-d H:i:s', strtotime($voucher['redeemed_at'])) ?></small>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
                 </div>
                 
                 <div class="alert alert-success mt-3">
