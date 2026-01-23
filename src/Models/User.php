@@ -59,5 +59,42 @@ class User
 
         return self::findById($userId);
     }
+
+    public static function findByIdIncludingInactive(int $id): ?array
+    {
+        $pdo = Database::connection();
+        $stmt = $pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $id]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $user ?: null;
+    }
+
+    public static function update(int $id, array $data): bool
+    {
+        $pdo = Database::connection();
+        
+        $fields = [];
+        $params = ['id' => $id];
+        
+        foreach ($data as $key => $value) {
+            $fields[] = "$key = :$key";
+            $params[$key] = $value;
+        }
+        
+        if (empty($fields)) {
+            return false;
+        }
+        
+        $sql = 'UPDATE users SET ' . implode(', ', $fields) . ' WHERE id = :id';
+        $stmt = $pdo->prepare($sql);
+        return $stmt->execute($params);
+    }
+
+    public static function toggleActive(int $id): bool
+    {
+        $pdo = Database::connection();
+        $stmt = $pdo->prepare('UPDATE users SET is_active = NOT is_active WHERE id = :id');
+        return $stmt->execute(['id' => $id]);
+    }
 }
 

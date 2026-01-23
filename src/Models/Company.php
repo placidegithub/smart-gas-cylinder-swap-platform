@@ -22,5 +22,26 @@ class Company
         $company = $stmt->fetch(PDO::FETCH_ASSOC);
         return $company ?: null;
     }
+
+    public static function update(int $id, array $data): bool
+    {
+        $pdo = Database::connection();
+        
+        $fields = [];
+        $params = ['id' => $id];
+        
+        foreach ($data as $key => $value) {
+            $fields[] = "$key = :$key";
+            $params[$key] = $value;
+        }
+        
+        if (empty($fields)) {
+            return false;
+        }
+        
+        $sql = 'UPDATE companies SET ' . implode(', ', $fields) . ' WHERE id = :id';
+        $stmt = $pdo->prepare($sql);
+        return $stmt->execute($params);
+    }
 }
 

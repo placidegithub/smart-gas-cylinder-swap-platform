@@ -311,4 +311,56 @@ class PaymentController extends BaseController
             'results' => $results,
         ]);
     }
+
+    /**
+     * Cancel a payment
+     */
+    public function cancel(): void
+    {
+        $user = $_SESSION[Config::SESSION_USER_KEY] ?? null;
+        if (!$user) {
+            $this->redirect('/login');
+            return;
+        }
+
+        $paymentId = (int)($_GET['id'] ?? 0);
+        
+        if (!$paymentId) {
+            $_SESSION['payment_error'] = 'Invalid payment ID.';
+            $this->redirect('/payments/list');
+            return;
+        }
+
+        $payment = Payment::findById($paymentId);
+        if (!$payment) {
+            $_SESSION['payment_error'] = 'Payment not found.';
+            $this->redirect('/payments/list');
+            return;
+        }
+
+        // Only allow cancelling pending, initiated, or failed payments
+        if (!in_array($payment['payment_status'], ['pending', 'initiated', 'failed'])) {
+            $_SESSION['payment_error'] = 'Cannot cancel a ' . $payment['payment_status'] . ' payment.';
+            $this->redirect('/payments/list');
+            return;
+        }
+
+        // Update payment status to cancelled
+        $updated = Payment::update($paymentId, [
+            'payment_status' => 'cancelled',
+            'provider_response' => json_encode([
+                'cancelled_by' => $user['id'],
+                'cancelled_at' => date('Y-m-d H:i:s'),
+                'previous_status' => $payment['payment_status'],
+            ]),
+        ]);
+
+        if ($updated) {
+            $_SESSION['payment_success'] = 'Payment #' . $paymentId . ' has been cancelled.';
+        } else {
+            $_SESSION['payment_error'] = 'Failed to cancel payment.';
+        }
+
+        $this->redirect('/payments/list');
+    }
 }

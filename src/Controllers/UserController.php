@@ -166,7 +166,7 @@ class UserController extends BaseController
     }
 
     /**
-     * List all users
+     * List system users (admin/staff only, not customers)
      */
     public function list(): void
     {
@@ -174,18 +174,263 @@ class UserController extends BaseController
         
         $pdo = Database::connection();
         
-        $stmt = $pdo->query('
+        // Get system users (not customers)
+        $stmt = $pdo->query("
             SELECT u.*, c.name as company_name
             FROM users u
             LEFT JOIN companies c ON u.company_id = c.id
-            ORDER BY u.created_at DESC
-        ');
+            WHERE u.role != 'customer'
+            ORDER BY u.role, u.created_at DESC
+        ");
         $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
         $this->render('users/list', [
-            'title' => 'All Users',
+            'title' => 'System Users',
             'users' => $users,
+            'success' => $_SESSION['user_success'] ?? null,
+            'error' => $_SESSION['user_error'] ?? null,
         ]);
+        
+        unset($_SESSION['user_success'], $_SESSION['user_error']);
+    }
+
+    /**
+     * List customers only
+     */
+    public function customers(): void
+    {
+        $this->requirePlatformAdmin();
+        
+        $pdo = Database::connection();
+        
+        $stmt = $pdo->query("
+            SELECT u.*, c.name as company_name,
+                (SELECT COUNT(*) FROM swap_vouchers WHERE user_id = u.id) as voucher_count
+            FROM users u
+            LEFT JOIN companies c ON u.company_id = c.id
+            WHERE u.role = 'customer'
+            ORDER BY u.created_at DESC
+        ");
+        $customers = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $this->render('users/customers', [
+            'title' => 'Customers',
+            'customers' => $customers,
+        ]);
+    }
+
+    /**
+     * Show edit user form
+     */
+    public function editForm(): void
+    {
+        $this->requirePlatformAdmin();
+        
+        $userId = (int)($_GET['id'] ?? 0);
+        if (!$userId) {
+            $_SESSION['user_error'] = 'Invalid user ID.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        $user = User::findByIdIncludingInactive($userId);
+        if (!$user) {
+            $_SESSION['user_error'] = 'User not found.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        // Cannot edit superadmin (first platform_admin, id=1)
+        if ($user['id'] == 1 && $user['role'] === 'platform_admin') {
+            $_SESSION['user_error'] = 'Cannot edit the super administrator account.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        $companies = Company::all();
+
+        $this->render('users/edit', [
+            'title' => 'Edit User',
+            'editUser' => $user,
+            'companies' => $companies,
+            'error' => $_SESSION['user_error'] ?? null,
+        ]);
+        
+        unset($_SESSION['user_error']);
+    }
+
+    /**
+     * Update user
+     */
+    public function update(): void
+    {
+        $this->requirePlatformAdmin();
+        
+        $userId = (int)($_POST['user_id'] ?? 0);
+        if (!$userId) {
+            $_SESSION['user_error'] = 'Invalid user ID.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        $user = User::findByIdIncludingInactive($userId);
+        if (!$user) {
+            $_SESSION['user_error'] = 'User not found.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        // Cannot edit superadmin
+        if ($user['id'] == 1 && $user['role'] === 'platform_admin') {
+            $_SESSION['user_error'] = 'Cannot edit the super administrator account.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        $fullName = trim($_POST['full_name'] ?? '');
+        $phone = trim($_POST['phone'] ?? '');
+        $email = trim($_POST['email'] ?? '');
+        $role = trim($_POST['role'] ?? $user['role']);
+        $companyId = !empty($_POST['company_id']) ? (int)$_POST['company_id'] : null;
+
+        // Validation
+        if (empty($fullName) || empty($phone)) {
+            $_SESSION['user_error'] = 'Full name and phone number are required.';
+            $this->redirect('/users/edit?id=' . $userId);
+            return;
+        }
+
+        // Validate role and company
+        if (in_array($role, ['staff', 'company_admin']) && !$companyId) {
+            $_SESSION['user_error'] = 'Company is required for staff and company admin roles.';
+            $this->redirect('/users/edit?id=' . $userId);
+            return;
+        }
+
+        if ($role === 'platform_admin') {
+            $companyId = null;
+        }
+
+        $updateData = [
+            'full_name' => $fullName,
+            'phone' => $phone,
+            'email' => $email ?: null,
+            'role' => $role,
+            'company_id' => $companyId,
+        ];
+
+        // Update password if provided
+        $password = trim($_POST['password'] ?? '');
+        if (!empty($password)) {
+            if (strlen($password) < 6) {
+                $_SESSION['user_error'] = 'Password must be at least 6 characters.';
+                $this->redirect('/users/edit?id=' . $userId);
+                return;
+            }
+            $updateData['password_hash'] = password_hash($password, PASSWORD_DEFAULT);
+        }
+
+        try {
+            User::update($userId, $updateData);
+            $_SESSION['user_success'] = 'User updated successfully.';
+            $this->redirect('/users/list');
+        } catch (\Exception $e) {
+            $_SESSION['user_error'] = 'Error updating user: ' . $e->getMessage();
+            $this->redirect('/users/edit?id=' . $userId);
+        }
+    }
+
+    /**
+     * Toggle user active status
+     */
+    public function toggleStatus(): void
+    {
+        $this->requirePlatformAdmin();
+        
+        $userId = (int)($_GET['id'] ?? 0);
+        if (!$userId) {
+            $_SESSION['user_error'] = 'Invalid user ID.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        $user = User::findByIdIncludingInactive($userId);
+        if (!$user) {
+            $_SESSION['user_error'] = 'User not found.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        // Cannot disable superadmin
+        if ($user['id'] == 1 && $user['role'] === 'platform_admin') {
+            $_SESSION['user_error'] = 'Cannot disable the super administrator account.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        try {
+            User::toggleActive($userId);
+            $newStatus = $user['is_active'] ? 'disabled' : 'enabled';
+            $_SESSION['user_success'] = "User account {$newStatus} successfully.";
+        } catch (\Exception $e) {
+            $_SESSION['user_error'] = 'Error updating user status.';
+        }
+
+        $this->redirect('/users/list');
+    }
+
+    /**
+     * Change user role
+     */
+    public function changeRole(): void
+    {
+        $this->requirePlatformAdmin();
+        
+        $userId = (int)($_POST['user_id'] ?? 0);
+        $newRole = trim($_POST['role'] ?? '');
+        
+        if (!$userId || !$newRole) {
+            $_SESSION['user_error'] = 'Invalid request.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        $user = User::findByIdIncludingInactive($userId);
+        if (!$user) {
+            $_SESSION['user_error'] = 'User not found.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        // Cannot change superadmin role
+        if ($user['id'] == 1 && $user['role'] === 'platform_admin') {
+            $_SESSION['user_error'] = 'Cannot change the super administrator role.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        $validRoles = ['platform_admin', 'company_admin', 'staff'];
+        if (!in_array($newRole, $validRoles)) {
+            $_SESSION['user_error'] = 'Invalid role selected.';
+            $this->redirect('/users/list');
+            return;
+        }
+
+        try {
+            $updateData = ['role' => $newRole];
+            
+            // Clear company if becoming platform_admin
+            if ($newRole === 'platform_admin') {
+                $updateData['company_id'] = null;
+            }
+            
+            User::update($userId, $updateData);
+            $_SESSION['user_success'] = 'User role changed to ' . ucfirst(str_replace('_', ' ', $newRole)) . '.';
+        } catch (\Exception $e) {
+            $_SESSION['user_error'] = 'Error changing user role.';
+        }
+
+        $this->redirect('/users/list');
     }
 }
 

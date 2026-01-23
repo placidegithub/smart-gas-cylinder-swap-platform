@@ -73,30 +73,28 @@ class PaymentService
             );
 
             // Prepare payment data for HdevPayment API
-            // Based on typical mobile money API structure
+            // Based on the official Python SDK format
+            $txRef = 'SWAP-' . $paymentId . '-' . time();
             $paymentData = [
-                'amount' => (int) $amount,
-                'number' => $formattedPhone,  // Phone number to charge
-                'phone' => $formattedPhone,   // Alternative field name
-                'tel' => $formattedPhone,     // Another alternative
-                'reference' => 'SWAP-' . substr($voucherId, 0, 8),
-                'description' => 'Gas Cylinder Swap - Service Charge',
-                'callback_url' => self::getCallbackUrl(),
-                'payment_id' => $paymentId,
+                'ref' => 'pay',                    // Required: action type
+                'tel' => $formattedPhone,          // Phone number to charge
+                'tx_ref' => $txRef,                // Transaction reference
+                'amount' => (int) $amount,         // Amount in RWF
+                'link' => self::getCallbackUrl(),  // Callback URL
             ];
 
             error_log("HDEV PAYMENT REQUEST: URL=$apiUrl, Data=" . json_encode($paymentData));
 
-            // Make API request to HdevPayment
+            // Make API request to HdevPayment (form-encoded, not JSON)
             $ch = curl_init($apiUrl);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($paymentData));
+            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($paymentData)); // Form-encoded
             curl_setopt($ch, CURLOPT_HTTPHEADER, [
-                'Content-Type: application/json',
+                'Content-Type: application/x-www-form-urlencoded',
                 'Accept: application/json',
             ]);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 60); // Longer timeout for payment API
+            curl_setopt($ch, CURLOPT_TIMEOUT, 60);
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
             curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
             
@@ -120,22 +118,38 @@ class PaymentService
 
             $responseData = json_decode($response, true);
             
-            // Check for success based on various response formats
+            // Check for success based on HdevPayment response
+            // Success response typically contains transaction details
             $isSuccess = false;
-            $hdevPaymentId = null;
+            $hdevPaymentId = $txRef; // Use our tx_ref as the identifier
             $message = 'Payment request sent';
             
+            // HdevPayment returns various formats - check for success indicators
             if ($httpCode >= 200 && $httpCode < 300) {
-                $isSuccess = true;
-                $hdevPaymentId = $responseData['payment_id'] 
-                    ?? $responseData['transaction_id'] 
-                    ?? $responseData['id'] 
-                    ?? 'HDEV-' . time();
-                $message = $responseData['message'] ?? 'Payment request sent to customer phone';
+                // Check if response indicates success (not an error message)
+                $responseStr = is_string($response) ? strtolower($response) : '';
+                $hasError = strpos($responseStr, 'invalid') !== false 
+                         || strpos($responseStr, 'error') !== false
+                         || strpos($responseStr, 'failed') !== false;
+                
+                if (!$hasError) {
+                    $isSuccess = true;
+                    $message = 'Payment request sent to customer phone. Please enter your Mobile Money PIN.';
+                    
+                    // Extract transaction ID if available
+                    if (is_array($responseData)) {
+                        $hdevPaymentId = $responseData['tx_ref'] 
+                            ?? $responseData['transaction_id'] 
+                            ?? $responseData['id'] 
+                            ?? $txRef;
+                    }
+                } else {
+                    $message = is_string($response) ? $response : 'Payment service error';
+                }
             } else {
-                $message = $responseData['message'] 
-                    ?? $responseData['error'] 
-                    ?? 'API returned error code: ' . $httpCode;
+                $message = is_array($responseData) 
+                    ? ($responseData['message'] ?? $responseData['error'] ?? 'API error')
+                    : (is_string($response) ? $response : 'API returned error code: ' . $httpCode);
             }
 
             // Update payment record
@@ -145,9 +159,10 @@ class PaymentService
                 'initiated_at' => date('Y-m-d H:i:s'),
                 'provider_response' => json_encode([
                     'http_code' => $httpCode,
-                    'response' => $responseData,
+                    'response' => $responseData ?? $response,
                     'request' => $paymentData,
                     'url' => $apiUrl,
+                    'tx_ref' => $txRef,
                 ]),
             ]);
 
@@ -249,6 +264,7 @@ class PaymentService
 
     /**
      * Verify payment status from HdevPayment API and update database
+     * Uses the get_pay format from the Python SDK
      */
     public static function verifyPayment(string $hdevPaymentId, int $paymentId = null): ?array
     {
@@ -262,19 +278,24 @@ class PaymentService
             $verifyUrl = sprintf(
                 '%s/%s/%s',
                 self::$apiBaseUrl,
-                urlencode(self::$apiId),
-                urlencode(self::$apiKey)
+                self::$apiId,
+                self::$apiKey
             );
 
-            // Add payment ID as query parameter for verification
-            $verifyUrl .= '?action=verify&payment_id=' . urlencode($hdevPaymentId);
+            // Use the 'read' ref to check payment status (from Python SDK)
+            $postData = [
+                'ref' => 'read',
+                'tx_ref' => $hdevPaymentId,
+            ];
 
             $ch = curl_init($verifyUrl);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($postData));
             curl_setopt($ch, CURLOPT_TIMEOUT, 30);
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
             curl_setopt($ch, CURLOPT_HTTPHEADER, [
-                'Content-Type: application/json',
+                'Content-Type: application/x-www-form-urlencoded',
                 'Accept: application/json',
             ]);
             

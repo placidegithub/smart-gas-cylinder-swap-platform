@@ -11,11 +11,6 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
         </h2>
         <p class="text-muted mb-0">Manage service charge payments for gas cylinder swaps</p>
     </div>
-    <div>
-        <a href="<?= $baseUrl ?>/payments/create" class="btn btn-primary">
-            <i class="bi bi-plus-circle"></i> Create Payment
-        </a>
-    </div>
 </div>
 
 <!-- Statistics Cards -->
@@ -93,11 +88,6 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                 </a>
             </li>
             <li class="nav-item">
-                <a class="nav-link <?= $filter === 'initiated' ? 'active' : '' ?>" href="<?= $baseUrl ?>/payments/list?status=initiated">
-                    Initiated
-                </a>
-            </li>
-            <li class="nav-item">
                 <a class="nav-link <?= $filter === 'completed' ? 'active' : '' ?>" href="<?= $baseUrl ?>/payments/list?status=completed">
                     Completed
                 </a>
@@ -166,9 +156,19 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                                 <td><?= htmlspecialchars($payment['created_by_name'] ?? 'N/A') ?></td>
                                 <td><?= date('M d, Y H:i', strtotime($payment['created_at'])) ?></td>
                                 <td>
-                                    <a href="<?= $baseUrl ?>/payments/view?id=<?= $payment['id'] ?>" class="btn btn-sm btn-outline-primary">
-                                        <i class="bi bi-eye"></i> View
-                                    </a>
+                                    <div class="btn-group" role="group">
+                                        <a href="<?= $baseUrl ?>/payments/view?id=<?= $payment['id'] ?>" class="btn btn-sm btn-outline-primary" title="View">
+                                            <i class="bi bi-eye"></i>
+                                        </a>
+                                        <?php if (in_array($payment['payment_status'], ['pending', 'initiated', 'failed'])): ?>
+                                            <a href="<?= $baseUrl ?>/payments/process?voucher_id=<?= urlencode($payment['swap_voucher_id']) ?>&payment_id=<?= $payment['id'] ?>" class="btn btn-sm btn-success" title="Pay">
+                                                <i class="bi bi-credit-card"></i> Pay
+                                            </a>
+                                            <button type="button" class="btn btn-sm btn-danger" title="Cancel" onclick="cancelPayment(<?= $payment['id'] ?>)">
+                                                <i class="bi bi-x-circle"></i>
+                                            </button>
+                                        <?php endif; ?>
+                                    </div>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -178,4 +178,12 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
         <?php endif; ?>
     </div>
 </div>
+
+<script>
+function cancelPayment(paymentId) {
+    if (confirm('Are you sure you want to cancel this payment?')) {
+        window.location.href = '<?= $baseUrl ?>/payments/cancel?id=' + paymentId;
+    }
+}
+</script>
 

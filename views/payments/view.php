@@ -152,19 +152,7 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
             </div>
             <?php endif; ?>
 
-            <!-- Provider Response -->
-            <?php if ($payment['provider_response']): ?>
-            <div class="col-12">
-                <div class="card shadow-sm border-0">
-                    <div class="card-header bg-white border-0">
-                        <h5 class="mb-0"><i class="bi bi-code-square"></i> Provider Response</h5>
-                    </div>
-                    <div class="card-body">
-                        <pre class="bg-light p-3 rounded" style="max-height: 200px; overflow-y: auto;"><?= htmlspecialchars($payment['provider_response']) ?></pre>
-                    </div>
-                </div>
-            </div>
-            <?php endif; ?>
+
         </div>
     </div>
 </div>

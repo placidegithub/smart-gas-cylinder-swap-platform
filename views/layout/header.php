@@ -105,6 +105,31 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                             </ul>
                         </li>
                     <?php endif; ?>
+                    <?php if ($currentUser['role'] === 'company_admin'): ?>
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle" href="#" id="companyDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                <i class="bi bi-building"></i> Company
+                            </a>
+                            <ul class="dropdown-menu" aria-labelledby="companyDropdown">
+                                <li><a class="dropdown-item" href="<?= $baseUrl ?>/company/dashboard">
+                                    <i class="bi bi-speedometer2"></i> Dashboard
+                                </a></li>
+                                <li><a class="dropdown-item" href="<?= $baseUrl ?>/company/branches">
+                                    <i class="bi bi-geo-alt"></i> Branches
+                                </a></li>
+                                <li><a class="dropdown-item" href="<?= $baseUrl ?>/company/staff">
+                                    <i class="bi bi-people"></i> Staff
+                                </a></li>
+                                <li><a class="dropdown-item" href="<?= $baseUrl ?>/company/customers">
+                                    <i class="bi bi-person-badge"></i> Customers
+                                </a></li>
+                                <li><hr class="dropdown-divider"></li>
+                                <li><a class="dropdown-item" href="<?= $baseUrl ?>/company/profile">
+                                    <i class="bi bi-gear"></i> Company Profile
+                                </a></li>
+                            </ul>
+                        </li>
+                    <?php endif; ?>
                     <li class="nav-item">
                         <a class="nav-link" href="<?= $baseUrl ?>/logout">Logout</a>
                     </li>
