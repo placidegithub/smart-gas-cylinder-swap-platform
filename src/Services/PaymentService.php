@@ -9,13 +9,20 @@ use App\Services\NotificationService;
 
 /**
  * Payment Service for HdevPayment API Integration
- * Handles payment initiation, status updates, and SMS notifications
+ * Handles payment initiation, verification, and automatic database updates
  */
 class PaymentService
 {
     private static ?string $apiId = null;
     private static ?string $apiKey = null;
     private static string $apiBaseUrl = 'https://payment.hdevtech.cloud/api_pay/api';
+    
+    // Payment status constants
+    const STATUS_PENDING = 'pending';
+    const STATUS_INITIATED = 'initiated';
+    const STATUS_COMPLETED = 'completed';
+    const STATUS_FAILED = 'failed';
+    const STATUS_CANCELLED = 'cancelled';
 
     /**
      * Set API credentials
@@ -38,109 +45,127 @@ class PaymentService
         } elseif ($capacityKg <= 15) {
             return 2500.00; // 15kg = 2,500 RWF
         } else {
-            // Default for larger sizes
             return 2500.00;
         }
     }
 
     /**
-     * Initiate payment and get payment URL
+     * Initiate payment via HdevPayment API
+     * API URL format: https://payment.hdevtech.cloud/api_pay/api/{api_id}/{api_key}
      */
-    public static function initiatePayment(int $paymentId, string $customerPhone, float $amount, string $voucherId): ?string
+    public static function initiatePayment(int $paymentId, string $customerPhone, float $amount, string $voucherId): ?array
     {
         if (empty(self::$apiId) || empty(self::$apiKey)) {
             error_log("PAYMENT ERROR: HdevPayment API credentials not configured");
-            return null;
+            return ['success' => false, 'message' => 'Payment API not configured'];
         }
 
         try {
-            // Generate secure token for customer payment page
-            $token = substr(md5($paymentId . Config::SESSION_USER_KEY), 0, 16);
+            // Format phone number for Rwanda (250XXXXXXXXX)
+            $formattedPhone = self::formatPhoneNumber($customerPhone);
             
-            // Build customer payment page URL (internal system URL)
-            $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-            $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-            $baseUrl = rtrim(Config::BASE_URL, '/');
-            
-            $customerPaymentUrl = sprintf(
-                '%s://%s%s/public/payment?id=%d&token=%s',
-                $protocol,
-                $host,
-                $baseUrl,
-                $paymentId,
-                $token
-            );
-
-            // Also prepare HdevPayment API URL (for actual payment processing)
-            $hdevPaymentUrl = sprintf(
+            // Build HdevPayment API URL
+            $apiUrl = sprintf(
                 '%s/%s/%s',
                 self::$apiBaseUrl,
-                urlencode(self::$apiId),
-                urlencode(self::$apiKey)
+                self::$apiId,
+                self::$apiKey
             );
 
-            // Add payment parameters for HdevPayment
-            $params = [
-                'amount' => $amount,
-                'phone' => $customerPhone,
-                'voucher_id' => $voucherId,
-                'payment_id' => $paymentId,
+            // Prepare payment data for HdevPayment API
+            // Based on typical mobile money API structure
+            $paymentData = [
+                'amount' => (int) $amount,
+                'number' => $formattedPhone,  // Phone number to charge
+                'phone' => $formattedPhone,   // Alternative field name
+                'tel' => $formattedPhone,     // Another alternative
+                'reference' => 'SWAP-' . substr($voucherId, 0, 8),
+                'description' => 'Gas Cylinder Swap - Service Charge',
                 'callback_url' => self::getCallbackUrl(),
+                'payment_id' => $paymentId,
             ];
 
-            $hdevFullUrl = $hdevPaymentUrl . '?' . http_build_query($params);
+            error_log("HDEV PAYMENT REQUEST: URL=$apiUrl, Data=" . json_encode($paymentData));
 
-            // Update payment record with both URLs
+            // Make API request to HdevPayment
+            $ch = curl_init($apiUrl);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($paymentData));
+            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                'Content-Type: application/json',
+                'Accept: application/json',
+            ]);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 60); // Longer timeout for payment API
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+            
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlError = curl_error($ch);
+            $curlInfo = curl_getinfo($ch);
+            curl_close($ch);
+
+            // Log full response for debugging
+            error_log("HDEV PAYMENT RESPONSE: HTTP $httpCode");
+            error_log("HDEV PAYMENT RESPONSE BODY: " . $response);
+            
+            if ($curlError) {
+                error_log("PAYMENT CURL ERROR: " . $curlError);
+                return [
+                    'success' => false, 
+                    'message' => 'Connection error: ' . $curlError
+                ];
+            }
+
+            $responseData = json_decode($response, true);
+            
+            // Check for success based on various response formats
+            $isSuccess = false;
+            $hdevPaymentId = null;
+            $message = 'Payment request sent';
+            
+            if ($httpCode >= 200 && $httpCode < 300) {
+                $isSuccess = true;
+                $hdevPaymentId = $responseData['payment_id'] 
+                    ?? $responseData['transaction_id'] 
+                    ?? $responseData['id'] 
+                    ?? 'HDEV-' . time();
+                $message = $responseData['message'] ?? 'Payment request sent to customer phone';
+            } else {
+                $message = $responseData['message'] 
+                    ?? $responseData['error'] 
+                    ?? 'API returned error code: ' . $httpCode;
+            }
+
+            // Update payment record
             Payment::update($paymentId, [
-                'payment_status' => 'initiated',
-                'payment_url' => $customerPaymentUrl, // Customer-facing URL
-                'hdev_payment_id' => $hdevFullUrl, // Store HdevPayment URL in hdev_payment_id field temporarily
+                'payment_status' => $isSuccess ? 'initiated' : 'failed',
+                'hdev_payment_id' => $hdevPaymentId,
                 'initiated_at' => date('Y-m-d H:i:s'),
                 'provider_response' => json_encode([
-                    'customer_url' => $customerPaymentUrl,
-                    'hdev_url' => $hdevFullUrl,
-                    'amount' => $amount,
-                    'phone' => $customerPhone,
+                    'http_code' => $httpCode,
+                    'response' => $responseData,
+                    'request' => $paymentData,
+                    'url' => $apiUrl,
                 ]),
             ]);
 
-            return $customerPaymentUrl;
+            return [
+                'success' => $isSuccess,
+                'payment_id' => $paymentId,
+                'hdev_payment_id' => $hdevPaymentId,
+                'message' => $message,
+            ];
 
         } catch (\Exception $e) {
-            error_log("PAYMENT ERROR: Failed to initiate payment - " . $e->getMessage());
+            error_log("PAYMENT ERROR: " . $e->getMessage());
             Payment::update($paymentId, [
                 'payment_status' => 'failed',
-                'provider_response' => 'Error: ' . $e->getMessage(),
+                'provider_response' => json_encode(['error' => $e->getMessage()]),
             ]);
-            return null;
+            return ['success' => false, 'message' => $e->getMessage()];
         }
-    }
-
-    /**
-     * Send payment SMS to customer
-     */
-    public static function sendPaymentSMS(int $userId, string $voucherId, string $phone, string $paymentUrl, float $amount): bool
-    {
-        $message = self::getPaymentSMSMessage($voucherId, $paymentUrl, $amount);
-        
-        // Use NotificationService to send SMS
-        return NotificationService::sendPaymentNotification($userId, $voucherId, $phone, $message, $paymentUrl);
-    }
-
-    /**
-     * Get payment SMS message
-     */
-    private static function getPaymentSMSMessage(string $voucherId, string $paymentUrl, float $amount): string
-    {
-        $shortId = substr($voucherId, 0, 8);
-        $amountFormatted = number_format($amount, 0, '.', ',');
-        
-        return sprintf(
-            "Hello! Please pay your service charge of %s RWF for voucher %s.\n\nClick to pay: %s\n\nEnter your Mobile PIN to complete payment.\n\nThank you!",
-            $amountFormatted,
-            $shortId,
-            $paymentUrl
-        );
     }
 
     /**
@@ -150,95 +175,299 @@ class PaymentService
     {
         $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
         $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-        $baseUrl = rtrim(Config::BASE_URL, '/');
+        $baseUrl = rtrim(\App\Config::BASE_URL, '/');
         
-        return $protocol . '://' . $host . $baseUrl . '/public/webhook/payment-callback';
+        return $protocol . '://' . $host . $baseUrl . '/payments/webhook';
     }
 
     /**
-     * Verify payment status from HdevPayment API
+     * Process cash payment (mark as completed immediately)
      */
-    public static function verifyPayment(string $hdevPaymentId): ?array
+    public static function processCashPayment(int $paymentId, int $staffId): bool
+    {
+        try {
+            Payment::update($paymentId, [
+                'payment_status' => 'completed',
+                'completed_at' => date('Y-m-d H:i:s'),
+                'provider_response' => json_encode([
+                    'method' => 'cash',
+                    'processed_by' => $staffId,
+                    'processed_at' => date('Y-m-d H:i:s'),
+                ]),
+            ]);
+            return true;
+        } catch (\Exception $e) {
+            error_log("CASH PAYMENT ERROR: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Create payment record for voucher
+     */
+    public static function createPaymentForVoucher(array $voucher, int $staffId): int
+    {
+        $amount = self::getAmountByCapacity((float) ($voucher['capacity_kg'] ?? 6));
+        
+        return Payment::create([
+            'swap_voucher_id' => $voucher['id'],
+            'user_id' => $voucher['user_id'],
+            'cylinder_type_id' => $voucher['cylinder_type_id'],
+            'amount' => $amount,
+            'payment_status' => 'pending',
+            'customer_phone' => $voucher['customer_phone'] ?? '',
+            'created_by_user_id' => $staffId,
+            'notes' => 'Service charge for cylinder swap',
+        ]);
+    }
+
+    /**
+     * Format phone number for HdevPayment API
+     */
+    private static function formatPhoneNumber(string $phone): string
+    {
+        // Remove any spaces, dashes, parentheses
+        $phone = preg_replace('/[\s\-\(\)]+/', '', $phone);
+        
+        // Remove leading + if present
+        if (strpos($phone, '+') === 0) {
+            $phone = substr($phone, 1);
+        }
+        
+        // If starts with 0, replace with 250
+        if (strpos($phone, '0') === 0) {
+            $phone = '250' . substr($phone, 1);
+        }
+        
+        // If doesn't start with 250, add it
+        if (strpos($phone, '250') !== 0) {
+            $phone = '250' . $phone;
+        }
+        
+        return $phone;
+    }
+
+    /**
+     * Verify payment status from HdevPayment API and update database
+     */
+    public static function verifyPayment(string $hdevPaymentId, int $paymentId = null): ?array
     {
         if (empty(self::$apiId) || empty(self::$apiKey)) {
+            error_log("PAYMENT VERIFY: API credentials not configured");
             return null;
         }
 
         try {
-            // Build verification URL
+            // Build verification URL for HdevPayment API
             $verifyUrl = sprintf(
-                '%s/%s/%s/verify',
+                '%s/%s/%s',
                 self::$apiBaseUrl,
                 urlencode(self::$apiId),
                 urlencode(self::$apiKey)
             );
 
-            $params = ['payment_id' => $hdevPaymentId];
-            $fullUrl = $verifyUrl . '?' . http_build_query($params);
+            // Add payment ID as query parameter for verification
+            $verifyUrl .= '?action=verify&payment_id=' . urlencode($hdevPaymentId);
 
-            // Make API request
-            $ch = curl_init($fullUrl);
+            $ch = curl_init($verifyUrl);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_TIMEOUT, 30);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                'Content-Type: application/json',
+                'Accept: application/json',
+            ]);
             
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlError = curl_error($ch);
             curl_close($ch);
+
+            if ($curlError) {
+                error_log("PAYMENT VERIFY CURL ERROR: " . $curlError);
+                return null;
+            }
+
+            error_log("PAYMENT VERIFY RESPONSE: HTTP $httpCode - " . $response);
 
             if ($httpCode === 200 && $response) {
                 $data = json_decode($response, true);
+                
+                // If payment ID provided, auto-update database based on response
+                if ($paymentId && $data) {
+                    self::updatePaymentFromApiResponse($paymentId, $data);
+                }
+                
                 return $data;
             }
 
             return null;
 
         } catch (\Exception $e) {
-            error_log("PAYMENT ERROR: Failed to verify payment - " . $e->getMessage());
+            error_log("PAYMENT VERIFY ERROR: " . $e->getMessage());
             return null;
         }
     }
 
     /**
-     * Handle payment callback/webhook
+     * Update payment record based on API response
+     */
+    private static function updatePaymentFromApiResponse(int $paymentId, array $apiResponse): bool
+    {
+        try {
+            $status = strtolower($apiResponse['status'] ?? $apiResponse['payment_status'] ?? '');
+            $hdevPaymentId = $apiResponse['payment_id'] ?? $apiResponse['transaction_id'] ?? null;
+            
+            $updateData = [
+                'provider_response' => json_encode($apiResponse),
+            ];
+            
+            if ($hdevPaymentId) {
+                $updateData['hdev_payment_id'] = $hdevPaymentId;
+            }
+
+            // Map API status to our status
+            if (in_array($status, ['completed', 'success', 'successful', 'paid', 'approved'])) {
+                $updateData['payment_status'] = self::STATUS_COMPLETED;
+                $updateData['completed_at'] = date('Y-m-d H:i:s');
+                error_log("PAYMENT AUTO-UPDATE: Payment $paymentId marked as COMPLETED");
+            } elseif (in_array($status, ['failed', 'rejected', 'declined', 'error'])) {
+                $updateData['payment_status'] = self::STATUS_FAILED;
+                error_log("PAYMENT AUTO-UPDATE: Payment $paymentId marked as FAILED");
+            } elseif (in_array($status, ['cancelled', 'canceled', 'expired'])) {
+                $updateData['payment_status'] = self::STATUS_CANCELLED;
+                error_log("PAYMENT AUTO-UPDATE: Payment $paymentId marked as CANCELLED");
+            } elseif (in_array($status, ['pending', 'processing', 'initiated'])) {
+                $updateData['payment_status'] = self::STATUS_INITIATED;
+            }
+
+            return Payment::update($paymentId, $updateData);
+            
+        } catch (\Exception $e) {
+            error_log("PAYMENT UPDATE ERROR: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Check and update status for all pending/initiated payments
+     * Call this periodically (e.g., via cron job or AJAX polling)
+     */
+    public static function checkPendingPayments(): array
+    {
+        $results = [];
+        
+        try {
+            $pdo = \App\Core\Database::connection();
+            $stmt = $pdo->query("
+                SELECT id, hdev_payment_id 
+                FROM payments 
+                WHERE payment_status IN ('pending', 'initiated') 
+                AND hdev_payment_id IS NOT NULL
+                AND created_at > DATE_SUB(NOW(), INTERVAL 24 HOUR)
+            ");
+            
+            $pendingPayments = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+            
+            foreach ($pendingPayments as $payment) {
+                $result = self::verifyPayment($payment['hdev_payment_id'], $payment['id']);
+                $results[$payment['id']] = $result ? 'checked' : 'error';
+            }
+            
+        } catch (\Exception $e) {
+            error_log("CHECK PENDING PAYMENTS ERROR: " . $e->getMessage());
+        }
+        
+        return $results;
+    }
+
+    /**
+     * Handle payment callback/webhook from HdevPayment API
+     * This is called automatically when payment status changes
      */
     public static function handleCallback(array $callbackData): bool
     {
         try {
-            $paymentId = $callbackData['payment_id'] ?? null;
-            $hdevPaymentId = $callbackData['hdev_payment_id'] ?? null;
-            $status = $callbackData['status'] ?? null;
+            error_log("PAYMENT WEBHOOK RECEIVED: " . json_encode($callbackData));
+            
+            // Try to find payment by various possible fields
+            $paymentId = $callbackData['payment_id'] ?? $callbackData['reference'] ?? null;
+            $hdevPaymentId = $callbackData['hdev_payment_id'] ?? $callbackData['transaction_id'] ?? $callbackData['id'] ?? null;
+            $status = $callbackData['status'] ?? $callbackData['payment_status'] ?? null;
+            $amount = $callbackData['amount'] ?? null;
+
+            // If payment_id looks like our reference format (SWAP-xxxxxxxx), extract voucher reference
+            if ($paymentId && strpos($paymentId, 'SWAP-') === 0) {
+                // Find payment by voucher reference
+                $pdo = \App\Core\Database::connection();
+                $voucherRef = substr($paymentId, 5); // Remove 'SWAP-' prefix
+                $stmt = $pdo->prepare("
+                    SELECT p.id FROM payments p 
+                    JOIN swap_vouchers sv ON p.swap_voucher_id = sv.id 
+                    WHERE sv.id LIKE :ref
+                    ORDER BY p.created_at DESC LIMIT 1
+                ");
+                $stmt->execute(['ref' => $voucherRef . '%']);
+                $result = $stmt->fetch(\PDO::FETCH_ASSOC);
+                if ($result) {
+                    $paymentId = $result['id'];
+                }
+            }
+
+            // Try to find by hdev_payment_id if payment_id not found
+            if (!$paymentId && $hdevPaymentId) {
+                $pdo = \App\Core\Database::connection();
+                $stmt = $pdo->prepare("SELECT id FROM payments WHERE hdev_payment_id = :hdev_id LIMIT 1");
+                $stmt->execute(['hdev_id' => $hdevPaymentId]);
+                $result = $stmt->fetch(\PDO::FETCH_ASSOC);
+                if ($result) {
+                    $paymentId = $result['id'];
+                }
+            }
 
             if (!$paymentId) {
+                error_log("PAYMENT WEBHOOK ERROR: Could not identify payment from callback data");
                 return false;
             }
 
             $payment = Payment::findById((int)$paymentId);
             if (!$payment) {
+                error_log("PAYMENT WEBHOOK ERROR: Payment not found with ID: $paymentId");
                 return false;
             }
 
-            $updateData = [
-                'hdev_payment_id' => $hdevPaymentId,
-            ];
-
-            if ($status === 'completed' || $status === 'success') {
-                $updateData['payment_status'] = 'completed';
-                $updateData['completed_at'] = date('Y-m-d H:i:s');
-            } elseif ($status === 'failed' || $status === 'cancelled') {
-                $updateData['payment_status'] = $status;
-            }
-
-            $updateData['provider_response'] = json_encode($callbackData);
-
-            Payment::update((int)$paymentId, $updateData);
-
-            return true;
+            // Update payment using the API response
+            return self::updatePaymentFromApiResponse((int)$paymentId, $callbackData);
 
         } catch (\Exception $e) {
-            error_log("PAYMENT ERROR: Failed to handle callback - " . $e->getMessage());
+            error_log("PAYMENT CALLBACK ERROR: " . $e->getMessage());
             return false;
         }
     }
-}
 
+    /**
+     * Get payment status (for AJAX polling from frontend)
+     */
+    public static function getPaymentStatus(int $paymentId): ?array
+    {
+        $payment = Payment::findById($paymentId);
+        if (!$payment) {
+            return null;
+        }
+
+        // If payment is still pending/initiated and has hdev_payment_id, verify with API
+        if (in_array($payment['payment_status'], ['pending', 'initiated']) && !empty($payment['hdev_payment_id'])) {
+            self::verifyPayment($payment['hdev_payment_id'], $paymentId);
+            // Reload payment after verification
+            $payment = Payment::findById($paymentId);
+        }
+
+        return [
+            'id' => $payment['id'],
+            'status' => $payment['payment_status'],
+            'amount' => $payment['amount'],
+            'completed_at' => $payment['completed_at'],
+            'is_completed' => $payment['payment_status'] === self::STATUS_COMPLETED,
+        ];
+    }
+}

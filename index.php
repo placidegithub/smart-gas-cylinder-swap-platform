@@ -37,13 +37,18 @@ $router->get('/users/list', 'UserController@list', true);
 
 // Payment routes (staff/admin)
 $router->get('/payments/list', 'PaymentController@list', true);
-$router->get('/payments/create', 'PaymentController@createForm', true);
-$router->post('/payments/create', 'PaymentController@create', true);
 $router->get('/payments/view', 'PaymentController@view', true);
+$router->get('/payments/process', 'PaymentController@processForm', true);
+$router->post('/payments/cash', 'PaymentController@processCash', true);
+$router->post('/payments/mobile', 'PaymentController@processMobile', true);
+$router->get('/payments/waiting', 'PaymentController@waiting', true);
 
-// Public payment routes (for customers)
-$router->get('/public/payment', 'PaymentController@customerPayment', false);
-$router->post('/payments/process', 'PaymentController@processPayment', false);
+// Payment webhook (for HdevPayment callbacks)
+$router->post('/payments/webhook', 'PaymentController@webhook', false);
+
+// Payment status API (for AJAX polling)
+$router->get('/api/payments/status', 'PaymentController@checkStatus', true);
+$router->get('/api/payments/check-pending', 'PaymentController@checkAllPending', true);
 
 // Simple router dispatch
 $router->dispatch($_SERVER['REQUEST_URI'], $_SERVER['REQUEST_METHOD']);

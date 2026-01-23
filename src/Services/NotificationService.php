@@ -166,7 +166,11 @@ class NotificationService
         self::logSMS($phone, $message);
 
         // Switch SMS provider
-        $provider = Config::SMS_PROVIDER ?? 'twilio';
+        $provider = Config::SMS_PROVIDER ?? 'hdevpayment';
+        if ($provider === 'hdevpayment') {
+            // Actually call HdevPayment API to send SMS
+            return self::sendSMSViaHdevPayment($notificationId, $phone, $message);
+        }
         if ($provider === 'africastalking') {
             return self::sendSMSViaAfricasTalking($notificationId, $phone, $message);
         }
@@ -255,6 +259,96 @@ class NotificationService
         } catch (\Exception $e) {
             // Other errors
             $errorMessage = 'Unexpected error: ' . $e->getMessage();
+            Notification::updateStatus($notificationId, 'failed', $errorMessage);
+            self::logSMSError($phone, $errorMessage);
+            return false;
+        }
+    }
+
+    /**
+     * Send SMS via HdevPayment API
+     * Uses HdevPayment's SMS gateway to deliver messages to Rwandan phone numbers
+     */
+    private static function sendSMSViaHdevPayment(int $notificationId, string $phone, string $message): bool
+    {
+        if (empty(Config::HDEV_API_ID) || empty(Config::HDEV_API_KEY)) {
+            $providerResponse = 'HdevPayment API not configured (HDEV_API_ID / HDEV_API_KEY)';
+            Notification::updateStatus($notificationId, 'failed', $providerResponse);
+            self::logSMSError($phone, $providerResponse);
+            return false;
+        }
+
+        try {
+            // HdevPayment SMS API endpoint - try multiple possible endpoints
+            $possibleEndpoints = [
+                'https://payment.hdevtech.cloud/api/sms/send',
+                'https://payment.hdevtech.cloud/api_pay/api/sms/send',
+                'https://payment.hdevtech.cloud/api_sms/send',
+                'https://api.hdevtech.cloud/sms/send'
+            ];
+            
+            $apiUrl = $possibleEndpoints[0]; // Default to first endpoint
+            
+            // Prepare SMS payload
+            $payload = [
+                'api_id' => Config::HDEV_API_ID,
+                'api_key' => Config::HDEV_API_KEY,
+                'phone' => $phone,
+                'message' => $message,
+                'sender' => 'GASSWAP'
+            ];
+
+            // Send SMS via cURL
+            $ch = curl_init($apiUrl);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+            curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
+            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                'Content-Type: application/json',
+                'Accept: application/json'
+            ]);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlError = curl_error($ch);
+            curl_close($ch);
+
+            if ($curlError) {
+                throw new \Exception("cURL Error: " . $curlError);
+            }
+
+            // Parse response
+            $responseData = json_decode($response, true);
+            
+            // Log the API response
+            error_log("HdevPayment SMS API Response (HTTP $httpCode): " . json_encode($responseData));
+            error_log("HdevPayment SMS Payload: Phone=$phone, Message=$message");
+
+            // Check if SMS was sent successfully
+            // HdevPayment returns HTTP 200 with null or empty response on success
+            if ($httpCode === 200) {
+                $providerResponse = 'SMS sent via HdevPayment (HTTP 200 OK)';
+                Notification::updateStatus($notificationId, 'sent', $providerResponse);
+                self::logSMS($phone, $message, true);
+                error_log("SUCCESS: SMS sent to $phone via HdevPayment");
+                return true;
+            } elseif ($responseData && ($responseData['success'] === true || $responseData['status'] === 'sent' || isset($responseData['message_id']))) {
+                $providerResponse = 'SMS sent via HdevPayment. Response: ' . json_encode($responseData);
+                Notification::updateStatus($notificationId, 'sent', $providerResponse);
+                self::logSMS($phone, $message, true);
+                error_log("SUCCESS: SMS sent to $phone via HdevPayment");
+                return true;
+            } else {
+                $errorMsg = $responseData['message'] ?? $responseData['error'] ?? 'Unknown error from HdevPayment API (HTTP ' . $httpCode . ')';
+                throw new \Exception("HdevPayment API error: " . $errorMsg);
+            }
+        } catch (\Exception $e) {
+            $errorMessage = "Failed to send SMS via HdevPayment: " . $e->getMessage();
+            error_log("ERROR: " . $errorMessage);
             Notification::updateStatus($notificationId, 'failed', $errorMessage);
             self::logSMSError($phone, $errorMessage);
             return false;

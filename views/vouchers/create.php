@@ -90,11 +90,9 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                             <div class="col-md-6 mb-3">
                                 <label for="customer_phone" class="form-label">Customer Phone <span class="text-danger">*</span></label>
                                 <input type="tel" class="form-control" id="customer_phone" name="customer_phone" 
-                                       placeholder="+250788123456" 
-                                       pattern="^\+250[0-9]{9}$"
-                                       title="Rwanda format: +250 followed by exactly 9 digits (e.g., +250788123456)"
+                                       placeholder="0788123456 or +250788123456" 
                                        required>
-                                <small class="form-text text-muted">Format: +250 followed by exactly 9 digits (e.g., +250788123456)</small>
+                                <small class="form-text text-muted">Format: 0788123456 or +250788123456 (any format accepted)</small>
                             </div>
 
                             <div class="col-md-6 mb-3">

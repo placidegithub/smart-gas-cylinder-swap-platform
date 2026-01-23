@@ -33,107 +33,177 @@ class PaymentController extends BaseController
     }
 
     /**
-     * Show payment creation form
+     * Process payment page (after voucher creation)
      */
-    public function createForm(): void
+    public function processForm(): void
     {
         $user = $_SESSION[Config::SESSION_USER_KEY] ?? null;
-        $voucherId = $_GET['voucher_id'] ?? null;
-        
-        $voucher = null;
-        if ($voucherId) {
-            $voucher = Voucher::findById($voucherId);
+        if (!$user) {
+            $this->redirect('/login');
+            return;
         }
-        
-        $this->render('payments/create', [
-            'title' => 'Create Payment',
+
+        $voucherId = $_GET['voucher_id'] ?? $_SESSION['payment_voucher_id'] ?? null;
+        $paymentId = $_GET['payment_id'] ?? $_SESSION['payment_id'] ?? null;
+
+        if (!$voucherId || !$paymentId) {
+            $_SESSION['payment_error'] = 'Invalid payment request.';
+            $this->redirect('/dashboard');
+            return;
+        }
+
+        $voucher = Voucher::findById($voucherId);
+        $payment = Payment::findById((int)$paymentId);
+
+        if (!$voucher || !$payment) {
+            $_SESSION['payment_error'] = 'Voucher or payment not found.';
+            $this->redirect('/dashboard');
+            return;
+        }
+
+        $this->render('payments/process', [
+            'title' => 'Process Payment',
             'user' => $user,
             'voucher' => $voucher,
+            'payment' => $payment,
             'error' => $_SESSION['payment_error'] ?? null,
-            'success' => $_SESSION['payment_success'] ?? null,
+            'success' => $_SESSION['voucher_success'] ?? null,
         ]);
-        
-        unset($_SESSION['payment_error'], $_SESSION['payment_success']);
+
+        unset($_SESSION['payment_error'], $_SESSION['voucher_success'], $_SESSION['payment_voucher_id'], $_SESSION['payment_id']);
     }
 
     /**
-     * Create and initiate payment
+     * Process cash payment
      */
-    public function create(): void
+    public function processCash(): void
     {
         $user = $_SESSION[Config::SESSION_USER_KEY] ?? null;
-        
-        $voucherId = trim($_POST['voucher_id'] ?? '');
+        if (!$user) {
+            $this->redirect('/login');
+            return;
+        }
+
+        $paymentId = (int)($_POST['payment_id'] ?? 0);
+        $voucherId = $_POST['voucher_id'] ?? '';
+
+        if (!$paymentId) {
+            $_SESSION['payment_error'] = 'Invalid payment ID.';
+            $this->redirect('/payments/process?voucher_id=' . urlencode($voucherId) . '&payment_id=' . $paymentId);
+            return;
+        }
+
+        $payment = Payment::findById($paymentId);
+        if (!$payment) {
+            $_SESSION['payment_error'] = 'Payment not found.';
+            $this->redirect('/dashboard');
+            return;
+        }
+
+        // Process cash payment
+        $success = PaymentService::processCashPayment($paymentId, $user['id']);
+
+        if ($success) {
+            $_SESSION['payment_success'] = 'Cash payment of ' . number_format($payment['amount'], 0) . ' RWF received successfully!';
+            $this->redirect('/vouchers/view?id=' . urlencode($voucherId));
+        } else {
+            $_SESSION['payment_error'] = 'Failed to process cash payment.';
+            $this->redirect('/payments/process?voucher_id=' . urlencode($voucherId) . '&payment_id=' . $paymentId);
+        }
+    }
+
+    /**
+     * Process mobile money payment via HdevPayment API
+     */
+    public function processMobile(): void
+    {
+        $user = $_SESSION[Config::SESSION_USER_KEY] ?? null;
+        if (!$user) {
+            $this->redirect('/login');
+            return;
+        }
+
+        $paymentId = (int)($_POST['payment_id'] ?? 0);
+        $voucherId = $_POST['voucher_id'] ?? '';
         $customerPhone = trim($_POST['customer_phone'] ?? '');
-        
-        // Validation
-        if (empty($voucherId)) {
-            $_SESSION['payment_error'] = 'Voucher ID is required.';
-            $this->redirect('/payments/create');
+
+        if (!$paymentId || !$customerPhone) {
+            $_SESSION['payment_error'] = 'Payment ID and customer phone are required.';
+            $this->redirect('/payments/process?voucher_id=' . urlencode($voucherId) . '&payment_id=' . $paymentId);
             return;
         }
-        
-        // Get voucher details
-        $voucher = Voucher::findById($voucherId);
-        if (!$voucher) {
-            $_SESSION['payment_error'] = 'Voucher not found.';
-            $this->redirect('/payments/create');
+
+        $payment = Payment::findById($paymentId);
+        if (!$payment) {
+            $_SESSION['payment_error'] = 'Payment not found.';
+            $this->redirect('/dashboard');
             return;
         }
-        
-        // Check if payment already exists
-        $existingPayment = Payment::findByVoucherId($voucherId);
-        if ($existingPayment && in_array($existingPayment['payment_status'], ['pending', 'initiated'])) {
-            $_SESSION['payment_error'] = 'A payment is already pending for this voucher.';
-            $this->redirect('/payments/create?voucher_id=' . urlencode($voucherId));
-            return;
-        }
-        
-        // Calculate amount based on cylinder capacity
-        $amount = PaymentService::getAmountByCapacity((float)$voucher['capacity_kg']);
-        
-        // Create payment record
-        $paymentId = Payment::create([
-            'swap_voucher_id' => $voucherId,
-            'user_id' => $voucher['user_id'],
-            'cylinder_type_id' => $voucher['cylinder_type_id'],
-            'amount' => $amount,
-            'payment_status' => 'pending',
-            'customer_phone' => $customerPhone ?: $voucher['customer_phone'],
-            'created_by_user_id' => $user['id'],
-            'notes' => 'Service charge payment for cylinder swap',
-        ]);
-        
-        // Initiate payment and get payment URL
-        $paymentUrl = PaymentService::initiatePayment(
+
+        // Initiate HdevPayment
+        $result = PaymentService::initiatePayment(
             $paymentId,
-            $customerPhone ?: $voucher['customer_phone'],
-            $amount,
+            $customerPhone,
+            (float)$payment['amount'],
             $voucherId
         );
-        
-        if (!$paymentUrl) {
-            $_SESSION['payment_error'] = 'Failed to initiate payment. Please check payment gateway configuration.';
-            $this->redirect('/payments/create?voucher_id=' . urlencode($voucherId));
+
+        if ($result && $result['success']) {
+            // Redirect to waiting page instead of voucher view
+            $_SESSION['payment_initiated'] = true;
+            $_SESSION['payment_message'] = 'Payment request sent to ' . $customerPhone . '. Please complete payment on your phone.';
+            $this->redirect('/payments/waiting?payment_id=' . $paymentId . '&voucher_id=' . urlencode($voucherId));
+        } else {
+            $errorMsg = $result['message'] ?? 'Failed to initiate mobile payment.';
+            $_SESSION['payment_error'] = $errorMsg . ' Please try cash payment or check phone number.';
+            $this->redirect('/payments/process?voucher_id=' . urlencode($voucherId) . '&payment_id=' . $paymentId);
+        }
+    }
+
+    /**
+     * Payment waiting page - polls for payment completion
+     */
+    public function waiting(): void
+    {
+        $user = $_SESSION[Config::SESSION_USER_KEY] ?? null;
+        if (!$user) {
+            $this->redirect('/login');
             return;
         }
-        
-        // Send SMS to customer
-        $smsSent = PaymentService::sendPaymentSMS(
-            $voucher['user_id'],
-            $voucherId,
-            $customerPhone ?: $voucher['customer_phone'],
-            $paymentUrl,
-            $amount
-        );
-        
-        if ($smsSent) {
-            $_SESSION['payment_success'] = 'Payment initiated successfully! SMS sent to customer.';
-        } else {
-            $_SESSION['payment_success'] = 'Payment initiated successfully, but SMS could not be sent. Payment URL: ' . $paymentUrl;
+
+        $paymentId = (int)($_GET['payment_id'] ?? 0);
+        $voucherId = $_GET['voucher_id'] ?? '';
+
+        if (!$paymentId) {
+            $this->redirect('/dashboard');
+            return;
         }
-        
-        $this->redirect('/payments/view?id=' . $paymentId);
+
+        $payment = Payment::findById($paymentId);
+        $voucher = $voucherId ? Voucher::findById($voucherId) : null;
+
+        if (!$payment) {
+            $_SESSION['payment_error'] = 'Payment not found.';
+            $this->redirect('/dashboard');
+            return;
+        }
+
+        // If payment is already completed, redirect to voucher
+        if ($payment['payment_status'] === 'completed') {
+            $_SESSION['payment_success'] = 'Payment completed successfully!';
+            $this->redirect('/vouchers/view?id=' . urlencode($voucherId));
+            return;
+        }
+
+        $this->render('payments/waiting', [
+            'title' => 'Waiting for Payment',
+            'user' => $user,
+            'payment' => $payment,
+            'voucher' => $voucher,
+            'message' => $_SESSION['payment_message'] ?? 'Waiting for payment confirmation...',
+        ]);
+
+        unset($_SESSION['payment_initiated'], $_SESSION['payment_message']);
     }
 
     /**
@@ -169,113 +239,76 @@ class PaymentController extends BaseController
     }
 
     /**
-     * Customer payment page (public, accessed via SMS link)
+     * Payment webhook callback from HdevPayment
      */
-    public function customerPayment(): void
+    public function webhook(): void
     {
-        $paymentId = $_GET['id'] ?? null;
-        $token = $_GET['token'] ?? null;
+        header('Content-Type: application/json');
         
-        if (!$paymentId || !$token) {
-            $this->render('payments/customer_error', [
-                'title' => 'Payment Error',
-                'error' => 'Invalid payment link.',
-            ]);
+        // Get raw POST data
+        $rawInput = file_get_contents('php://input');
+        $callbackData = json_decode($rawInput, true);
+        
+        if (!$callbackData) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Invalid JSON data']);
             return;
         }
         
-        // Verify token (simple hash verification)
-        $expectedToken = substr(md5($paymentId . Config::SESSION_USER_KEY), 0, 16);
-        if ($token !== $expectedToken) {
-            $this->render('payments/customer_error', [
-                'title' => 'Payment Error',
-                'error' => 'Invalid payment link.',
-            ]);
-            return;
+        // Log webhook data
+        error_log("PAYMENT WEBHOOK: " . $rawInput);
+        
+        $success = PaymentService::handleCallback($callbackData);
+        
+        if ($success) {
+            echo json_encode(['status' => 'ok']);
+        } else {
+            http_response_code(400);
+            echo json_encode(['error' => 'Failed to process callback']);
         }
-        
-        $payment = Payment::findById((int)$paymentId);
-        if (!$payment) {
-            $this->render('payments/customer_error', [
-                'title' => 'Payment Error',
-                'error' => 'Payment not found.',
-            ]);
-            return;
-        }
-        
-        // Check if payment is already completed or success parameter is set
-        if ($payment['payment_status'] === 'completed' || isset($_GET['success'])) {
-            $this->render('payments/customer_success', [
-                'title' => 'Payment Completed',
-                'payment' => $payment,
-            ]);
-            return;
-        }
-        
-        $this->render('payments/customer_payment', [
-            'title' => 'Complete Payment',
-            'payment' => $payment,
-            'error' => $_SESSION['payment_error'] ?? null,
-        ]);
-        
-        unset($_SESSION['payment_error']);
     }
 
     /**
-     * Process customer payment (submit mobile PIN)
+     * API endpoint to check payment status (for AJAX polling)
      */
-    public function processPayment(): void
+    public function checkStatus(): void
     {
-        $paymentId = (int)($_POST['payment_id'] ?? 0);
-        $mobilePin = trim($_POST['mobile_pin'] ?? '');
-        $token = $_POST['token'] ?? '';
+        header('Content-Type: application/json');
         
-        if (!$paymentId || !$mobilePin) {
-            $_SESSION['payment_error'] = 'Payment ID and Mobile PIN are required.';
-            $baseUrl = rtrim(Config::BASE_URL, '/');
-            header('Location: ' . $baseUrl . '/public/payment?id=' . $paymentId . '&token=' . urlencode($token));
-            exit;
+        $paymentId = (int)($_GET['id'] ?? 0);
+        
+        if (!$paymentId) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Payment ID required']);
+            return;
         }
         
-        // Verify token
-        $expectedToken = substr(md5($paymentId . Config::SESSION_USER_KEY), 0, 16);
-        if ($token !== $expectedToken) {
-            $_SESSION['payment_error'] = 'Invalid payment link.';
-            $baseUrl = rtrim(Config::BASE_URL, '/');
-            header('Location: ' . $baseUrl . '/public/payment?id=' . $paymentId . '&token=' . urlencode($token));
-            exit;
+        $status = PaymentService::getPaymentStatus($paymentId);
+        
+        if ($status) {
+            echo json_encode([
+                'success' => true,
+                'payment' => $status,
+            ]);
+        } else {
+            http_response_code(404);
+            echo json_encode(['error' => 'Payment not found']);
         }
+    }
+
+    /**
+     * API endpoint to check all pending payments
+     */
+    public function checkAllPending(): void
+    {
+        header('Content-Type: application/json');
         
-        $payment = Payment::findById($paymentId);
-        if (!$payment) {
-            $_SESSION['payment_error'] = 'Payment not found.';
-            $baseUrl = rtrim(Config::BASE_URL, '/');
-            header('Location: ' . $baseUrl . '/public/payment?id=' . $paymentId . '&token=' . urlencode($token));
-            exit;
-        }
+        $results = PaymentService::checkPendingPayments();
         
-        if ($payment['payment_status'] === 'completed') {
-            $_SESSION['payment_error'] = 'This payment has already been completed.';
-            $baseUrl = rtrim(Config::BASE_URL, '/');
-            header('Location: ' . $baseUrl . '/public/payment?id=' . $paymentId . '&token=' . urlencode($token));
-            exit;
-        }
-        
-        // Here you would normally verify the mobile PIN with the payment gateway
-        // For now, we'll simulate a successful payment
-        // In production, you would call PaymentService::verifyPayment() with the PIN
-        
-        // Update payment status (simulated - in production, this would come from payment gateway callback)
-        Payment::update($paymentId, [
-            'payment_status' => 'completed',
-            'completed_at' => date('Y-m-d H:i:s'),
-            'provider_response' => 'Payment completed via mobile PIN: ' . substr($mobilePin, 0, 2) . '****',
+        echo json_encode([
+            'success' => true,
+            'checked' => count($results),
+            'results' => $results,
         ]);
-        
-        // Redirect to success page
-        $baseUrl = rtrim(Config::BASE_URL, '/');
-        header('Location: ' . $baseUrl . '/public/payment?id=' . $paymentId . '&token=' . urlencode($token) . '&success=1');
-        exit;
     }
 }
-

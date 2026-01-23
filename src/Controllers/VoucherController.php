@@ -9,9 +9,11 @@ use App\Models\Cylinder;
 use App\Models\CylinderType;
 use App\Models\User;
 use App\Models\Voucher;
+use App\Models\Payment;
 use App\Services\QrCodeService;
 use App\Services\BlockchainService;
 use App\Services\NotificationService;
+use App\Services\PaymentService;
 use App\Models\Notification;
 use PDO;
 
@@ -65,14 +67,8 @@ class VoucherController extends BaseController
             return;
         }
 
-        // Validate phone number format
-        // Rwanda format: +250 followed by exactly 9 digits (total 13 characters)
-        // Example: +250788123456
-        if (!preg_match('/^\+250[0-9]{9}$/', $customerPhone)) {
-            $_SESSION['voucher_error'] = 'Invalid phone number format. Please use Rwanda format: +250 followed by 9 digits (e.g., +250788123456).';
-            $this->redirect('/vouchers/create?company_id=' . $companyId);
-            return;
-        }
+        // Remove +250 prefix from phone number if present
+        $customerPhone = self::stripPhonePrefix($customerPhone);
 
         // Email is recommended but not required
         if ($customerEmail && !filter_var($customerEmail, FILTER_VALIDATE_EMAIL)) {
@@ -179,9 +175,18 @@ class VoucherController extends BaseController
             // Send SMS/Email notification
             NotificationService::sendVoucherCreated($customer, $voucherId, $qrPath);
 
+            // Get voucher details for payment
+            $voucher = Voucher::findById($voucherId);
+            
+            // Create payment record and redirect to payment page
+            $paymentId = PaymentService::createPaymentForVoucher($voucher, $user['id']);
+
             $_SESSION['voucher_success'] = 'Voucher created successfully! Voucher ID: ' . $voucherId;
-            // Redirect to voucher details page using query parameter
-            $this->redirect('/vouchers/view?id=' . $voucherId);
+            $_SESSION['payment_voucher_id'] = $voucherId;
+            $_SESSION['payment_id'] = $paymentId;
+            
+            // Redirect to payment page
+            $this->redirect('/payments/process?voucher_id=' . $voucherId . '&payment_id=' . $paymentId);
         } catch (\Exception $e) {
             $_SESSION['voucher_error'] = 'Error creating voucher: ' . $e->getMessage();
             $this->redirect('/vouchers/create?company_id=' . $companyId);
@@ -415,5 +420,36 @@ class VoucherController extends BaseController
         ]);
     }
 
-}
+    /**
+     * Strip +250 prefix from phone number
+     * Input: +250788556789, 250788556789, 0788556789
+     * Output: 0788556789 (without prefix)
+     */
+    private static function stripPhonePrefix(string $phone): string
+    {
+        if (empty($phone)) {
+            return '';
+        }
 
+        // Remove any spaces and special characters
+        $phone = preg_replace('/[\s\-\(\)]+/', '', $phone);
+
+        // Remove + prefix if present
+        if (strpos($phone, '+') === 0) {
+            $phone = substr($phone, 1);
+        }
+
+        // If starts with 250 (country code), remove it and add 0
+        if (strpos($phone, '250') === 0) {
+            $phone = '0' . substr($phone, 3);
+        }
+
+        // If doesn't start with 0, add it
+        if (strpos($phone, '0') !== 0) {
+            $phone = '0' . $phone;
+        }
+
+        return $phone;
+    }
+
+}
