@@ -369,6 +369,16 @@ function getImagePaths($baseUrl, $imageName, $fallbackUrl) {
                         </a>
                     </div>
                     <div class="col-md-6">
+                        <a href="<?= $baseUrl ?>/payments/list" class="btn btn-outline-success w-100 p-3 text-start">
+                            <i class="bi bi-credit-card me-2"></i>
+                            <div>
+                                <strong>Payment Management</strong>
+                                <br>
+                                <small>Process service charge payments</small>
+                            </div>
+                        </a>
+                    </div>
+                    <div class="col-md-6">
                         <a href="<?= $baseUrl ?>/dashboard/companies" class="btn btn-outline-secondary w-100 p-3 text-start">
                             <i class="bi bi-building me-2"></i>
                             <div>

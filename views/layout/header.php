@@ -85,6 +85,11 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                     <li class="nav-item">
                         <a class="nav-link" href="<?= $baseUrl ?>/vouchers/redeem">Redeem Voucher</a>
                     </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="<?= $baseUrl ?>/payments/list">
+                            <i class="bi bi-credit-card"></i> Payments
+                        </a>
+                    </li>
                     <?php if ($currentUser['role'] === 'platform_admin'): ?>
                         <li class="nav-item dropdown">
                             <a class="nav-link dropdown-toggle" href="#" id="adminDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">

@@ -24,4 +24,10 @@ spl_autoload_register(function ($class) {
 // Load configuration
 require_once __DIR__ . '/config.php';
 
+// Initialize PaymentService with API credentials
+\App\Services\PaymentService::setApiCredentials(
+    \App\Config::HDEV_API_ID,
+    \App\Config::HDEV_API_KEY
+);
+
 

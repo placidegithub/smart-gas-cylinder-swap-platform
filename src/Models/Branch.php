@@ -10,8 +10,16 @@ class Branch
     public static function findByCompany(int $companyId): array
     {
         $pdo = Database::connection();
-        $stmt = $pdo->prepare('SELECT * FROM branches WHERE company_id = :company_id AND is_active = 1 ORDER BY name');
+        $stmt = $pdo->prepare('SELECT * FROM branches WHERE company_id = :company_id AND is_active = 1 ORDER BY district, name');
         $stmt->execute(['company_id' => $companyId]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function findByCompanyAndDistrict(int $companyId, string $district): array
+    {
+        $pdo = Database::connection();
+        $stmt = $pdo->prepare('SELECT * FROM branches WHERE company_id = :company_id AND district = :district AND is_active = 1 ORDER BY name');
+        $stmt->execute(['company_id' => $companyId, 'district' => $district]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 

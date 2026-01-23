@@ -281,10 +281,10 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                 );
                 if ($isDevelopment):
                 ?>
-                <div class="form-hint">
+                <!-- <div class="form-hint">
                     <i class="bi bi-info-circle"></i> 
                     <strong>Development Mode:</strong> Default admin password is <code>Admin@123</code>
-                </div>
+                </div> -->
                 <?php endif; ?>
             </div>
             

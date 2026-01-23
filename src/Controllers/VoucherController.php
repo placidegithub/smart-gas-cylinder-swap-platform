@@ -199,6 +199,45 @@ class VoucherController extends BaseController
         unset($_SESSION['redeem_error'], $_SESSION['redeem_success']);
     }
 
+    public function getVoucherDetails(): void
+    {
+        header('Content-Type: application/json');
+        
+        $voucherId = trim($_GET['voucher_id'] ?? '');
+        if (!$voucherId) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Voucher ID is required']);
+            return;
+        }
+
+        try {
+            $voucher = Voucher::findById($voucherId);
+            if (!$voucher) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'Voucher not found']);
+                return;
+            }
+
+            // Get branches for this company
+            $branches = Branch::findByCompany($voucher['company_id']);
+            
+            echo json_encode([
+                'success' => true,
+                'voucher' => [
+                    'id' => $voucher['id'],
+                    'company_id' => $voucher['company_id'],
+                    'company_name' => $voucher['company_name'],
+                    'status' => $voucher['status'],
+                    'expires_at' => $voucher['expires_at'],
+                ],
+                'branches' => $branches
+            ]);
+        } catch (\Exception $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'error' => 'Error fetching voucher: ' . $e->getMessage()]);
+        }
+    }
+
     public function redeem(): void
     {
         $user = $_SESSION[Config::SESSION_USER_KEY] ?? null;
@@ -314,7 +353,20 @@ class VoucherController extends BaseController
             // Send SMS/Email notification
             $customer = User::findById($voucher['user_id']);
             if ($customer) {
-                NotificationService::sendVoucherRedeemed($customer, $voucherId);
+                // Debug: Log customer info
+                error_log("DEBUG: Attempting to send redemption notification. Voucher: {$voucherId}, Customer ID: {$customer['id']}, Phone: " . ($customer['phone'] ?? 'N/A') . ", Email: " . ($customer['email'] ?? 'N/A'));
+                
+                $notificationSent = NotificationService::sendVoucherRedeemed($customer, $voucherId);
+                if (!$notificationSent) {
+                    // Log warning but don't fail the redemption
+                    $phoneInfo = !empty($customer['phone']) ? $customer['phone'] : 'NO PHONE';
+                    $emailInfo = !empty($customer['email']) ? $customer['email'] : 'NO EMAIL';
+                    error_log("Warning: Failed to send redemption notification for voucher {$voucherId}. Customer: {$phoneInfo}, Email: {$emailInfo}. Check logs/email_error.log and logs/sms_twilio_error.log for details.");
+                } else {
+                    error_log("Success: Redemption notification sent for voucher {$voucherId}");
+                }
+            } else {
+                error_log("Warning: Customer not found for voucher {$voucherId}, user_id: {$voucher['user_id']}");
             }
 
             $_SESSION['redeem_success'] = 'Voucher redeemed successfully!';

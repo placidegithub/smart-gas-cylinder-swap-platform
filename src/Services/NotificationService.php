@@ -70,31 +70,61 @@ class NotificationService
 
     /**
      * Send voucher redemption notification
+     * CORE FEATURE: Always attempts notification, returns true if attempted (even if failed)
      */
     public static function sendVoucherRedeemed(array $customer, string $voucherId): bool
     {
         $userId = $customer['id'] ?? 0;
-        $phone = $customer['phone'] ?? '';
-        $email = $customer['email'] ?? null;
+        $phone = trim($customer['phone'] ?? '');
+        $email = trim($customer['email'] ?? '') ?: null;
         $name = $customer['full_name'] ?? 'Customer';
 
+        $emailAttempted = false;
+        $smsAttempted = false;
         $emailSent = false;
         $smsSent = false;
 
+        // Log notification attempt
+        error_log("NOTIFICATION: Attempting redemption notification for voucher {$voucherId}. Customer ID: {$userId}, Phone: " . ($phone ?: 'N/A') . ", Email: " . ($email ?: 'N/A'));
+
         // Send SMS
-        if ($phone) {
+        if (!empty($phone)) {
+            $smsAttempted = true;
             $smsMessage = self::getVoucherRedeemedSMS($voucherId);
             $smsSent = self::sendSMS($userId, $voucherId, $phone, $smsMessage, null);
+            if ($smsSent) {
+                error_log("NOTIFICATION: SMS sent successfully for voucher {$voucherId} to {$phone}");
+            } else {
+                error_log("NOTIFICATION: SMS failed for voucher {$voucherId} to {$phone} - check logs/sms_twilio_error.log");
+            }
+        } else {
+            error_log("NOTIFICATION: Skipping SMS for voucher {$voucherId} - customer has no phone number");
         }
 
         // Send Email
-        if ($email) {
-            $emailSubject = 'Voucher Redeemed Successfully';
+        if (!empty($email)) {
+            $emailAttempted = true;
+            $emailSubject = 'Voucher Redeemed Successfully - ' . substr($voucherId, 0, 8);
             $emailBody = self::getVoucherRedeemedEmailHTML($name, $voucherId);
             $emailSent = self::sendEmail($userId, $voucherId, $email, $emailSubject, $emailBody, null);
+            if ($emailSent) {
+                error_log("NOTIFICATION: Email sent successfully for voucher {$voucherId} to {$email}");
+            } else {
+                error_log("NOTIFICATION: Email failed for voucher {$voucherId} to {$email} - check logs/email_error.log");
+            }
+        } else {
+            error_log("NOTIFICATION: Skipping email for voucher {$voucherId} - customer has no email address");
         }
 
-        return $emailSent || $smsSent;
+        // Return true if at least one notification was attempted (even if it failed)
+        // This ensures the system knows a notification attempt was made
+        $attempted = $emailAttempted || $smsAttempted;
+        
+        if (!$attempted) {
+            error_log("NOTIFICATION ERROR: No notification attempted for voucher {$voucherId} - customer has neither email nor phone!");
+        }
+        
+        return $attempted; // Return true if attempted, false only if no contact info available
     }
 
     /**
@@ -135,6 +165,16 @@ class NotificationService
         // Log to file for debugging
         self::logSMS($phone, $message);
 
+        // Switch SMS provider
+        $provider = Config::SMS_PROVIDER ?? 'twilio';
+        if ($provider === 'africastalking') {
+            return self::sendSMSViaAfricasTalking($notificationId, $phone, $message);
+        }
+        if ($provider === 'rwanda_gateway') {
+            return self::sendSMSViaRwandaGateway($notificationId, $phone, $message);
+        }
+
+        // Default: Twilio
         // Check if Twilio is configured
         if (empty(Config::TWILIO_SID) || empty(Config::TWILIO_AUTH_TOKEN)) {
             $providerResponse = 'Twilio not configured - SMS logged only';
@@ -222,6 +262,147 @@ class NotificationService
     }
 
     /**
+     * Send SMS via Rwanda gateway (Generic HTTP JSON API)
+     */
+    private static function sendSMSViaRwandaGateway(int $notificationId, string $phone, string $message): bool
+    {
+        if (empty(Config::RWANDA_SMS_API_URL) || empty(Config::RWANDA_SMS_API_KEY)) {
+            $providerResponse = 'Rwanda SMS gateway not configured (RWANDA_SMS_API_URL / RWANDA_SMS_API_KEY)';
+            Notification::updateStatus($notificationId, 'failed', $providerResponse);
+            self::logSMSError($phone, $providerResponse);
+            return false;
+        }
+
+        $payload = [
+            'to' => $phone,
+            'message' => $message,
+            'sender' => Config::RWANDA_SMS_SENDER ?? 'GASSWAP',
+        ];
+
+        try {
+            $ch = curl_init(Config::RWANDA_SMS_API_URL);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                'Authorization: Bearer ' . Config::RWANDA_SMS_API_KEY,
+                'Content-Type: application/json',
+                'Accept: application/json',
+            ]);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
+
+            $responseBody = curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlErr = curl_error($ch);
+            curl_close($ch);
+
+            if ($responseBody === false) {
+                $providerResponse = 'Gateway cURL error: ' . $curlErr;
+                Notification::updateStatus($notificationId, 'failed', $providerResponse);
+                self::logSMSError($phone, $providerResponse);
+                return false;
+            }
+
+            // Consider 200/201/202 as success (varies by provider)
+            if (in_array($httpCode, [200, 201, 202], true)) {
+                $providerResponse = 'Rwanda gateway HTTP ' . $httpCode . ': ' . substr((string) $responseBody, 0, 500);
+                Notification::updateStatus($notificationId, 'sent', $providerResponse);
+                self::logSMS($phone, $message, true);
+                return true;
+            }
+
+            $providerResponse = 'Rwanda gateway HTTP ' . $httpCode . ': ' . substr((string) $responseBody, 0, 500);
+            Notification::updateStatus($notificationId, 'failed', $providerResponse);
+            self::logSMSError($phone, $providerResponse);
+            return false;
+
+        } catch (\Exception $e) {
+            $providerResponse = 'Rwanda gateway exception: ' . $e->getMessage();
+            Notification::updateStatus($notificationId, 'failed', $providerResponse);
+            self::logSMSError($phone, $providerResponse);
+            return false;
+        }
+    }
+
+    /**
+     * Send SMS via Africa's Talking (HTTP API)
+     * Endpoint: https://api.africastalking.com/version1/messaging
+     * Auth: apiKey header + username form field
+     */
+    private static function sendSMSViaAfricasTalking(int $notificationId, string $phone, string $message): bool
+    {
+        $username = Config::AFRICASTALKING_USERNAME ?? '';
+        $apiKey = Config::AFRICASTALKING_API_KEY ?? '';
+
+        if ($username === '' || $apiKey === '') {
+            $providerResponse = 'Africa\'s Talking not configured (AFRICASTALKING_USERNAME / AFRICASTALKING_API_KEY)';
+            Notification::updateStatus($notificationId, 'failed', $providerResponse);
+            self::logSMSError($phone, $providerResponse);
+            return false;
+        }
+
+        // Use sandbox or production endpoint based on username
+        $endpoint = ($username === 'sandbox')
+            ? 'https://api.sandbox.africastalking.com/version1/messaging'
+            : 'https://api.africastalking.com/version1/messaging';
+
+        // Africa's Talking expects: username, to, message, (optional) from
+        $fields = [
+            'username' => $username,
+            'to' => $phone,
+            'message' => $message,
+        ];
+
+        $from = Config::AFRICASTALKING_FROM ?? '';
+        if ($from !== '') {
+            $fields['from'] = $from;
+        }
+
+        try {
+            $ch = curl_init($endpoint);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                'apiKey: ' . $apiKey,
+                'Content-Type: application/x-www-form-urlencoded',
+                'Accept: application/json',
+            ]);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($fields));
+
+            $responseBody = curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlErr = curl_error($ch);
+            curl_close($ch);
+
+            if ($responseBody === false) {
+                $providerResponse = 'Africa\'s Talking cURL error: ' . $curlErr;
+                Notification::updateStatus($notificationId, 'failed', $providerResponse);
+                self::logSMSError($phone, $providerResponse);
+                return false;
+            }
+
+            // AT typically returns 201 on success
+            if (in_array($httpCode, [200, 201], true)) {
+                $providerResponse = 'Africa\'s Talking HTTP ' . $httpCode . ': ' . substr((string) $responseBody, 0, 800);
+                Notification::updateStatus($notificationId, 'sent', $providerResponse);
+                self::logSMS($phone, $message, true);
+                return true;
+            }
+
+            $providerResponse = 'Africa\'s Talking HTTP ' . $httpCode . ': ' . substr((string) $responseBody, 0, 800);
+            Notification::updateStatus($notificationId, 'failed', $providerResponse);
+            self::logSMSError($phone, $providerResponse);
+            return false;
+        } catch (\Exception $e) {
+            $providerResponse = 'Africa\'s Talking exception: ' . $e->getMessage();
+            Notification::updateStatus($notificationId, 'failed', $providerResponse);
+            self::logSMSError($phone, $providerResponse);
+            return false;
+        }
+    }
+
+    /**
      * Send Email using PHPMailer (much more reliable than manual SMTP)
      */
     private static function sendEmail(
@@ -272,10 +453,29 @@ class NotificationService
                 $mail->isMail();
             }
 
-            // Recipients
-            $mail->setFrom(Config::EMAIL_FROM, Config::EMAIL_FROM_NAME);
+            // Recipients - check for both possible constant names (EMAIL_FROM or SMTP_FROM_EMAIL)
+            // Use reflection to safely check if constants exist without throwing errors
+            $reflection = new \ReflectionClass(Config::class);
+            
+            // Get FROM email - try SMTP_FROM_EMAIL first, then EMAIL_FROM, then default
+            $fromEmail = 'noreply@gascylinderswap.rw';
+            if ($reflection->hasConstant('SMTP_FROM_EMAIL')) {
+                $fromEmail = Config::SMTP_FROM_EMAIL;
+            } elseif ($reflection->hasConstant('EMAIL_FROM')) {
+                $fromEmail = Config::EMAIL_FROM;
+            }
+            
+            // Get FROM name - try SMTP_FROM_NAME first, then EMAIL_FROM_NAME, then default
+            $fromName = 'Gas Cylinder Swap Platform';
+            if ($reflection->hasConstant('SMTP_FROM_NAME')) {
+                $fromName = Config::SMTP_FROM_NAME;
+            } elseif ($reflection->hasConstant('EMAIL_FROM_NAME')) {
+                $fromName = Config::EMAIL_FROM_NAME;
+            }
+            
+            $mail->setFrom($fromEmail, $fromName);
             $mail->addAddress($to);
-            $mail->addReplyTo(Config::EMAIL_FROM, Config::EMAIL_FROM_NAME);
+            $mail->addReplyTo($fromEmail, $fromName);
 
             // Content
             $mail->isHTML(true);
@@ -556,5 +756,18 @@ class NotificationService
             htmlspecialchars($name),
             htmlspecialchars($voucherId)
         );
+    }
+
+    /**
+     * Send payment notification SMS to customer
+     */
+    public static function sendPaymentNotification(
+        int $userId,
+        string $voucherId,
+        string $phone,
+        string $message,
+        string $paymentUrl
+    ): bool {
+        return self::sendSMS($userId, $voucherId, $phone, $message, $paymentUrl);
     }
 }

@@ -34,17 +34,33 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                             </div>
 
                             <div class="col-md-6 mb-3">
-                                <label for="branch_id" class="form-label">Branch <span class="text-danger">*</span></label>
+                                <label for="branch_id" class="form-label">Source Branch (District) <span class="text-danger">*</span></label>
                                 <select class="form-select" id="branch_id" name="branch_id" required>
                                     <option value="">Select Branch</option>
-                                    <?php foreach ($branches as $branch): ?>
-                                        <option value="<?= $branch['id'] ?>">
-                                            <?= htmlspecialchars($branch['name']) ?> - <?= htmlspecialchars($branch['district']) ?>
-                                        </option>
+                                    <?php 
+                                    // Group branches by district
+                                    $branchesByDistrict = [];
+                                    foreach ($branches as $branch) {
+                                        $district = $branch['district'];
+                                        if (!isset($branchesByDistrict[$district])) {
+                                            $branchesByDistrict[$district] = [];
+                                        }
+                                        $branchesByDistrict[$district][] = $branch;
+                                    }
+                                    ksort($branchesByDistrict); // Sort districts alphabetically
+                                    foreach ($branchesByDistrict as $district => $districtBranches): 
+                                    ?>
+                                        <optgroup label="<?= htmlspecialchars($district) ?> District">
+                                            <?php foreach ($districtBranches as $branch): ?>
+                                                <option value="<?= $branch['id'] ?>">
+                                                    <?= htmlspecialchars($branch['name']) ?>
+                                                </option>
+                                            <?php endforeach; ?>
+                                        </optgroup>
                                     <?php endforeach; ?>
                                 </select>
                                 <small class="form-text text-muted">
-                                    <i class="bi bi-info-circle"></i> Branches available across all 30 districts of Rwanda
+                                    <i class="bi bi-info-circle"></i> All 30 districts of Rwanda are available. Select branch from any district.
                                 </small>
                             </div>
                         </div>

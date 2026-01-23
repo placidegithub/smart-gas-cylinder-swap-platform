@@ -32,10 +32,17 @@ try {
             if ($type['company_id'] == $branch['company_id']) {
                 // Create 5 cylinders of this type at this branch
                 for ($i = 1; $i <= 5; $i++) {
+                    // Get company code for serial number prefix
+                    $companyStmt = $pdo->prepare('SELECT code FROM companies WHERE id = ?');
+                    $companyStmt->execute([$branch['company_id']]);
+                    $company = $companyStmt->fetch(PDO::FETCH_ASSOC);
+                    $companyCode = $company ? substr(strtoupper($company['code']), 0, 3) : 'CMP';
+                    
                     $serialNumber = sprintf(
-                        '%s-%s-%04d',
-                        strtoupper(substr($type['company_id'] == 1 ? 'KIGALIGAS' : ($type['company_id'] == 2 ? 'HASH' : ($type['company_id'] == 3 ? 'MERU' : 'JIBU')), 0, 3)),
+                        '%s-T%d-B%d-%04d',
+                        $companyCode,
                         $type['id'],
+                        $branch['id'],
                         $cylinderCount + $i
                     );
 

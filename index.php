@@ -28,11 +28,22 @@ $router->get('/vouchers/redeem', 'VoucherController@redeemForm', true);
 $router->post('/vouchers/redeem', 'VoucherController@redeem', true);
 $router->get('/vouchers/view', 'VoucherController@view', true);
 $router->get('/vouchers/list', 'VoucherController@list', true);
+$router->get('/api/vouchers/details', 'VoucherController@getVoucherDetails', true);
 
 // User management routes (platform admin only)
 $router->get('/users/create', 'UserController@createForm', true);
 $router->post('/users/create', 'UserController@create', true);
 $router->get('/users/list', 'UserController@list', true);
+
+// Payment routes (staff/admin)
+$router->get('/payments/list', 'PaymentController@list', true);
+$router->get('/payments/create', 'PaymentController@createForm', true);
+$router->post('/payments/create', 'PaymentController@create', true);
+$router->get('/payments/view', 'PaymentController@view', true);
+
+// Public payment routes (for customers)
+$router->get('/public/payment', 'PaymentController@customerPayment', false);
+$router->post('/payments/process', 'PaymentController@processPayment', false);
 
 // Simple router dispatch
 $router->dispatch($_SERVER['REQUEST_URI'], $_SERVER['REQUEST_METHOD']);
