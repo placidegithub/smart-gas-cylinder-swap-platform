@@ -7,6 +7,9 @@ use App\Core\Database;
 use App\Models\User;
 use App\Models\Company;
 use App\Models\Branch;
+use App\Models\Payment;
+use App\Models\Voucher;
+use App\Models\Notification;
 use PDO;
 
 class CompanyAdminController extends BaseController
@@ -59,7 +62,7 @@ class CompanyAdminController extends BaseController
 
         $stmt = $pdo->prepare('
             SELECT COUNT(*) FROM swap_vouchers sv
-            JOIN branches b ON sv.branch_id = b.id
+            JOIN branches b ON sv.source_branch_id = b.id
             WHERE b.company_id = :cid
         ');
         $stmt->execute(['cid' => $companyId]);
@@ -67,15 +70,15 @@ class CompanyAdminController extends BaseController
 
         $stmt = $pdo->prepare('
             SELECT COUNT(*) FROM swap_vouchers sv
-            JOIN branches b ON sv.branch_id = b.id
-            WHERE b.company_id = :cid AND sv.status = \'redeemed\'
+            JOIN branches b ON sv.source_branch_id = b.id
+            WHERE b.company_id = :cid AND sv.status = \'used\'
         ');
         $stmt->execute(['cid' => $companyId]);
         $redeemedCount = $stmt->fetchColumn();
 
         $stmt = $pdo->prepare('
             SELECT COUNT(DISTINCT sv.user_id) FROM swap_vouchers sv
-            JOIN branches b ON sv.branch_id = b.id
+            JOIN branches b ON sv.source_branch_id = b.id
             WHERE b.company_id = :cid
         ');
         $stmt->execute(['cid' => $companyId]);
@@ -84,7 +87,7 @@ class CompanyAdminController extends BaseController
         $stmt = $pdo->prepare('
             SELECT sv.*, b.name as branch_name, u.full_name as customer_name
             FROM swap_vouchers sv
-            JOIN branches b ON sv.branch_id = b.id
+            JOIN branches b ON sv.source_branch_id = b.id
             LEFT JOIN users u ON sv.user_id = u.id
             WHERE b.company_id = :cid
             ORDER BY sv.created_at DESC
@@ -92,6 +95,9 @@ class CompanyAdminController extends BaseController
         ');
         $stmt->execute(['cid' => $companyId]);
         $recentVouchers = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        // Get payment stats for dashboard
+        $paymentStats = Payment::getStatsByCompany($companyId);
 
         $this->render('company/dashboard', [
             'title' => 'Company Dashboard',
@@ -102,6 +108,7 @@ class CompanyAdminController extends BaseController
             'redeemedCount' => $redeemedCount,
             'customerCount' => $customerCount,
             'recentVouchers' => $recentVouchers,
+            'paymentStats' => $paymentStats,
         ]);
     }
 
@@ -295,9 +302,10 @@ class CompanyAdminController extends BaseController
 
         $pdo = Database::connection();
         $stmt = $pdo->prepare('
-            SELECT u.*, b.name as branch_name
+            SELECT u.*, b.name as branch_name, bs.position, bs.is_active as branch_assignment_active
             FROM users u
-            LEFT JOIN branches b ON u.branch_id = b.id
+            LEFT JOIN branch_staff bs ON u.id = bs.user_id AND bs.is_active = 1
+            LEFT JOIN branches b ON bs.branch_id = b.id
             WHERE u.company_id = :cid AND u.role = \'staff\'
             ORDER BY u.is_active DESC, u.full_name
         ');
@@ -411,9 +419,10 @@ class CompanyAdminController extends BaseController
         try {
             $passwordHash = password_hash($password, PASSWORD_DEFAULT);
 
+            // Create staff user
             $stmt = $pdo->prepare('
-                INSERT INTO users (full_name, phone, email, national_id, role, company_id, branch_id, password_hash)
-                VALUES (:full_name, :phone, :email, :national_id, :role, :company_id, :branch_id, :password_hash)
+                INSERT INTO users (full_name, phone, email, national_id, role, company_id, password_hash)
+                VALUES (:full_name, :phone, :email, :national_id, :role, :company_id, :password_hash)
             ');
             $stmt->execute([
                 'full_name' => $fullName,
@@ -422,9 +431,24 @@ class CompanyAdminController extends BaseController
                 'national_id' => $nationalId ?: null,
                 'role' => 'staff',
                 'company_id' => $companyId,
-                'branch_id' => $branchId,
                 'password_hash' => $passwordHash,
             ]);
+            
+            $userId = (int) $pdo->lastInsertId();
+            
+            // Link staff to branch if branch selected
+            if ($branchId) {
+                $position = trim($_POST['position'] ?? 'Staff');
+                $stmt = $pdo->prepare('
+                    INSERT INTO branch_staff (user_id, branch_id, position, is_active)
+                    VALUES (:user_id, :branch_id, :position, 1)
+                ');
+                $stmt->execute([
+                    'user_id' => $userId,
+                    'branch_id' => $branchId,
+                    'position' => $position,
+                ]);
+            }
 
             $_SESSION['company_success'] = 'Staff member created successfully.';
             $this->redirect('/company/staff');
@@ -455,6 +479,15 @@ class CompanyAdminController extends BaseController
             $_SESSION['company_error'] = 'Staff member not found or access denied.';
             $this->redirect('/company/staff');
             return;
+        }
+
+        // Get current branch assignment
+        $stmt = $pdo->prepare('SELECT branch_id, position FROM branch_staff WHERE user_id = :user_id AND is_active = 1 LIMIT 1');
+        $stmt->execute(['user_id' => $staffId]);
+        $branchAssignment = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($branchAssignment) {
+            $staff['branch_id'] = $branchAssignment['branch_id'];
+            $staff['position'] = $branchAssignment['position'];
         }
 
         $branches = Branch::findByCompany($companyId);
@@ -497,6 +530,7 @@ class CompanyAdminController extends BaseController
         $email = trim($_POST['email'] ?? '');
         $nationalId = trim($_POST['national_id'] ?? '');
         $branchId = !empty($_POST['branch_id']) ? (int)$_POST['branch_id'] : null;
+        $position = trim($_POST['position'] ?? 'Staff');
 
         if (empty($fullName) || empty($phone)) {
             $_SESSION['company_error'] = 'Full name and phone number are required.';
@@ -524,7 +558,6 @@ class CompanyAdminController extends BaseController
             'phone' => $phone,
             'email' => $email ?: null,
             'national_id' => $nationalId ?: null,
-            'branch_id' => $branchId,
         ];
 
         $password = trim($_POST['password'] ?? '');
@@ -538,7 +571,34 @@ class CompanyAdminController extends BaseController
         }
 
         try {
+            // Update user info
             User::update($staffId, $updateData);
+            
+            // Update branch assignment
+            $pdo = Database::connection();
+            
+            // Remove existing branch assignments
+            $stmt = $pdo->prepare('UPDATE branch_staff SET is_active = 0 WHERE user_id = :user_id');
+            $stmt->execute(['user_id' => $staffId]);
+            
+            // Add new branch assignment if branch selected
+            if ($branchId) {
+                // Check if assignment already exists
+                $stmt = $pdo->prepare('SELECT id FROM branch_staff WHERE user_id = :user_id AND branch_id = :branch_id LIMIT 1');
+                $stmt->execute(['user_id' => $staffId, 'branch_id' => $branchId]);
+                $existing = $stmt->fetch(PDO::FETCH_ASSOC);
+                
+                if ($existing) {
+                    // Reactivate existing assignment
+                    $stmt = $pdo->prepare('UPDATE branch_staff SET is_active = 1, position = :position WHERE id = :id');
+                    $stmt->execute(['id' => $existing['id'], 'position' => $position]);
+                } else {
+                    // Create new assignment
+                    $stmt = $pdo->prepare('INSERT INTO branch_staff (user_id, branch_id, position, is_active) VALUES (:user_id, :branch_id, :position, 1)');
+                    $stmt->execute(['user_id' => $staffId, 'branch_id' => $branchId, 'position' => $position]);
+                }
+            }
+            
             $_SESSION['company_success'] = 'Staff member updated successfully.';
             $this->redirect('/company/staff');
         } catch (\Exception $e) {
@@ -616,9 +676,9 @@ class CompanyAdminController extends BaseController
         }
 
         $name = trim($_POST['name'] ?? '');
-        $phone = trim($_POST['phone'] ?? '');
-        $email = trim($_POST['email'] ?? '');
-        $address = trim($_POST['address'] ?? '');
+        $contactPhone = trim($_POST['contact_phone'] ?? '');
+        $contactEmail = trim($_POST['contact_email'] ?? '');
+        $description = trim($_POST['description'] ?? '');
 
         if (empty($name)) {
             $_SESSION['company_error'] = 'Company name is required.';
@@ -626,7 +686,7 @@ class CompanyAdminController extends BaseController
             return;
         }
 
-        if ($email && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        if ($contactEmail && !filter_var($contactEmail, FILTER_VALIDATE_EMAIL)) {
             $_SESSION['company_error'] = 'Invalid email address format.';
             $this->redirect('/company/profile');
             return;
@@ -635,9 +695,9 @@ class CompanyAdminController extends BaseController
         try {
             Company::update($companyId, [
                 'name' => $name,
-                'phone' => $phone ?: null,
-                'email' => $email ?: null,
-                'address' => $address ?: null,
+                'contact_phone' => $contactPhone ?: null,
+                'contact_email' => $contactEmail ?: null,
+                'description' => $description ?: null,
             ]);
 
             $_SESSION['company_success'] = 'Company profile updated successfully.';
@@ -658,11 +718,11 @@ class CompanyAdminController extends BaseController
             SELECT 
                 u.id, u.full_name, u.phone, u.email,
                 COUNT(sv.id) as voucher_count,
-                SUM(CASE WHEN sv.status = \'redeemed\' THEN 1 ELSE 0 END) as redeemed_count,
+                SUM(CASE WHEN sv.status = \'used\' THEN 1 ELSE 0 END) as redeemed_count,
                 MAX(sv.created_at) as last_voucher_date
             FROM users u
             JOIN swap_vouchers sv ON sv.user_id = u.id
-            JOIN branches b ON sv.branch_id = b.id
+            JOIN branches b ON sv.source_branch_id = b.id
             WHERE b.company_id = :cid AND u.role = \'customer\'
             GROUP BY u.id, u.full_name, u.phone, u.email
             ORDER BY voucher_count DESC
@@ -675,4 +735,235 @@ class CompanyAdminController extends BaseController
             'customers' => $customers,
         ]);
     }
+
+    public function payments(): void
+    {
+        $user = $this->requireCompanyAdmin();
+        $companyId = (int)$user['company_id'];
+
+        $company = Company::findById($companyId);
+        if (!$company) {
+            $_SESSION['error'] = 'Company not found.';
+            $this->redirect('/dashboard');
+            return;
+        }
+
+        $status = $_GET['status'] ?? null;
+        $payments = Payment::getByCompany($companyId, $status, 100);
+        $stats = Payment::getStatsByCompany($companyId);
+
+        $this->render('company/payments', [
+            'title' => 'Company Payments',
+            'company' => $company,
+            'payments' => $payments,
+            'stats' => $stats,
+            'filter' => $status,
+            'success' => $_SESSION['company_success'] ?? null,
+            'error' => $_SESSION['company_error'] ?? null,
+        ]);
+
+        unset($_SESSION['company_success'], $_SESSION['company_error']);
+    }
+
+    public function payPayment(): void
+    {
+        $user = $this->requireCompanyAdmin();
+        $companyId = (int)$user['company_id'];
+
+        $paymentId = (int)($_GET['id'] ?? 0);
+        if (!$paymentId) {
+            $_SESSION['company_error'] = 'Invalid payment ID.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Verify payment belongs to this company
+        $payment = $this->getCompanyPayment($paymentId, $companyId);
+        if (!$payment) {
+            $_SESSION['company_error'] = 'Payment not found or access denied.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Only allow paying pending, initiated, or failed payments
+        if (!in_array($payment['payment_status'], ['pending', 'initiated', 'failed'])) {
+            $_SESSION['company_error'] = 'Cannot process a ' . $payment['payment_status'] . ' payment.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Mark as completed (cash payment)
+        $pdo = Database::connection();
+        $stmt = $pdo->prepare('
+            UPDATE payments SET 
+                payment_status = :status,
+                completed_at = NOW(),
+                provider_response = :response
+            WHERE id = :id
+        ');
+        
+        $result = $stmt->execute([
+            'status' => 'completed',
+            'response' => json_encode([
+                'marked_paid_by' => $user['id'],
+                'marked_paid_by_name' => $user['full_name'],
+                'marked_paid_at' => date('Y-m-d H:i:s'),
+                'method' => 'cash',
+                'previous_status' => $payment['payment_status'],
+            ]),
+            'id' => $paymentId,
+        ]);
+
+        if ($result) {
+            $_SESSION['company_success'] = 'Payment #' . $paymentId . ' marked as completed (Cash payment received).';
+        } else {
+            $_SESSION['company_error'] = 'Failed to update payment status.';
+        }
+
+        $this->redirect('/company/payments');
+    }
+
+    public function cancelPayment(): void
+    {
+        $user = $this->requireCompanyAdmin();
+        $companyId = (int)$user['company_id'];
+
+        $paymentId = (int)($_GET['id'] ?? 0);
+        if (!$paymentId) {
+            $_SESSION['company_error'] = 'Invalid payment ID.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Verify payment belongs to this company
+        $payment = $this->getCompanyPayment($paymentId, $companyId);
+        if (!$payment) {
+            $_SESSION['company_error'] = 'Payment not found or access denied.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Only allow cancelling pending, initiated, or failed payments
+        if (!in_array($payment['payment_status'], ['pending', 'initiated', 'failed'])) {
+            $_SESSION['company_error'] = 'Cannot cancel a ' . $payment['payment_status'] . ' payment.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Mark as cancelled
+        $pdo = Database::connection();
+        $stmt = $pdo->prepare('
+            UPDATE payments SET 
+                payment_status = :status,
+                provider_response = :response
+            WHERE id = :id
+        ');
+        
+        $result = $stmt->execute([
+            'status' => 'cancelled',
+            'response' => json_encode([
+                'cancelled_by' => $user['id'],
+                'cancelled_by_name' => $user['full_name'],
+                'cancelled_at' => date('Y-m-d H:i:s'),
+                'previous_status' => $payment['payment_status'],
+            ]),
+            'id' => $paymentId,
+        ]);
+
+        if ($result) {
+            $_SESSION['company_success'] = 'Payment #' . $paymentId . ' has been cancelled.';
+        } else {
+            $_SESSION['company_error'] = 'Failed to cancel payment.';
+        }
+
+        $this->redirect('/company/payments');
+    }
+
+    private function getCompanyPayment(int $paymentId, int $companyId): ?array
+    {
+        $pdo = Database::connection();
+        $stmt = $pdo->prepare('
+            SELECT p.* 
+            FROM payments p
+            JOIN swap_vouchers sv ON p.swap_voucher_id = sv.id
+            JOIN branches b ON sv.source_branch_id = b.id
+            WHERE p.id = :payment_id AND b.company_id = :company_id
+            LIMIT 1
+        ');
+        $stmt->execute(['payment_id' => $paymentId, 'company_id' => $companyId]);
+        $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $payment ?: null;
+    }
+
+    public function receipt(): void
+    {
+        $user = $this->requireCompanyAdmin();
+        $companyId = (int)$user['company_id'];
+
+        $paymentId = (int)($_GET['id'] ?? 0);
+        if (!$paymentId) {
+            $_SESSION['company_error'] = 'Invalid payment ID.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Get company info
+        $company = Company::findById($companyId);
+        if (!$company) {
+            $_SESSION['company_error'] = 'Company not found.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Verify payment belongs to this company and get full details
+        $pdo = Database::connection();
+        $stmt = $pdo->prepare('
+            SELECT p.*, 
+                   sv.id as voucher_id,
+                   u.full_name as customer_name, u.phone as customer_phone, u.email as customer_email,
+                   ct.name as cylinder_type_name, ct.capacity_kg,
+                   c.name as company_name,
+                   b.name as source_branch_name, b.district as source_district,
+                   b2.name as destination_branch_name,
+                   creator.full_name as created_by_name
+            FROM payments p
+            JOIN swap_vouchers sv ON p.swap_voucher_id = sv.id
+            JOIN branches b ON sv.source_branch_id = b.id
+            LEFT JOIN branches b2 ON sv.destination_branch_id = b2.id
+            LEFT JOIN users u ON p.user_id = u.id
+            LEFT JOIN cylinder_types ct ON p.cylinder_type_id = ct.id
+            LEFT JOIN companies c ON sv.company_id = c.id
+            LEFT JOIN users creator ON p.created_by_user_id = creator.id
+            WHERE p.id = :payment_id AND b.company_id = :company_id
+            LIMIT 1
+        ');
+        $stmt->execute(['payment_id' => $paymentId, 'company_id' => $companyId]);
+        $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$payment) {
+            $_SESSION['company_error'] = 'Payment not found or access denied.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Get voucher details
+        $voucher = Voucher::findById($payment['voucher_id']);
+        if (!$voucher) {
+            $_SESSION['company_error'] = 'Associated voucher not found.';
+            $this->redirect('/company/payments');
+            return;
+        }
+
+        // Get notifications for this voucher
+        $notifications = Notification::findByVoucher($payment['voucher_id']);
+
+        $this->render('company/receipt', [
+            'title' => 'Customer Receipt',
+            'company' => $company,
+            'payment' => $payment,
+            'voucher' => $voucher,
+            'notifications' => $notifications,
+        ]);
+    }
 }
+

@@ -73,6 +73,10 @@ $router->get('/company/staff/toggle', 'CompanyAdminController@toggleStaff', true
 $router->get('/company/profile', 'CompanyAdminController@companyProfile', true);
 $router->post('/company/profile', 'CompanyAdminController@updateCompanyProfile', true);
 $router->get('/company/customers', 'CompanyAdminController@customers', true);
+$router->get('/company/payments', 'CompanyAdminController@payments', true);
+$router->get('/company/payments/pay', 'CompanyAdminController@payPayment', true);
+$router->get('/company/payments/cancel', 'CompanyAdminController@cancelPayment', true);
+$router->get('/company/payments/receipt', 'CompanyAdminController@receipt', true);
 
 // Simple router dispatch
 $router->dispatch($_SERVER['REQUEST_URI'], $_SERVER['REQUEST_METHOD']);

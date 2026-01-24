@@ -38,28 +38,29 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
 
                     <div class="row">
                         <div class="col-md-6 mb-3">
-                            <label for="phone" class="form-label">
-                                <i class="bi bi-telephone"></i> Phone Number
+                            <label for="contact_phone" class="form-label">
+                                <i class="bi bi-telephone"></i> Contact Phone Number
                             </label>
-                            <input type="text" class="form-control" id="phone" name="phone" 
+                            <input type="text" class="form-control" id="contact_phone" name="contact_phone" 
                                    placeholder="+2507..."
-                                   value="<?= htmlspecialchars($company['phone'] ?? '') ?>">
+                                   value="<?= htmlspecialchars($company['contact_phone'] ?? '') ?>">
                         </div>
 
                         <div class="col-md-6 mb-3">
-                            <label for="email" class="form-label">
-                                <i class="bi bi-envelope"></i> Email Address
+                            <label for="contact_email" class="form-label">
+                                <i class="bi bi-envelope"></i> Contact Email Address
                             </label>
-                            <input type="email" class="form-control" id="email" name="email" 
-                                   value="<?= htmlspecialchars($company['email'] ?? '') ?>">
+                            <input type="email" class="form-control" id="contact_email" name="contact_email" 
+                                   value="<?= htmlspecialchars($company['contact_email'] ?? '') ?>">
                         </div>
                     </div>
 
                     <div class="mb-3">
-                        <label for="address" class="form-label">
-                            <i class="bi bi-pin-map"></i> Address
+                        <label for="description" class="form-label">
+                            <i class="bi bi-file-text"></i> Description
                         </label>
-                        <textarea class="form-control" id="address" name="address" rows="2"><?= htmlspecialchars($company['address'] ?? '') ?></textarea>
+                        <textarea class="form-control" id="description" name="description" rows="3" 
+                                  placeholder="Company description..."><?= htmlspecialchars($company['description'] ?? '') ?></textarea>
                     </div>
 
                     <div class="d-grid gap-2 d-md-flex justify-content-md-end mt-4">

@@ -51,7 +51,9 @@ class PaymentService
 
     /**
      * Initiate payment via HdevPayment API
-     * API URL format: https://payment.hdevtech.cloud/api_pay/api/{api_id}/{api_key}
+     * Matches Python SDK format exactly:
+     * url = f'https://payment.hdevtech.cloud/api_pay/api/{api_id}/{api_key}'
+     * data = {'ref': 'pay', 'tel': tel, 'tx_ref': transaction_ref, 'amount': amount, 'link': link}
      */
     public static function initiatePayment(int $paymentId, string $customerPhone, float $amount, string $voucherId): ?array
     {
@@ -64,36 +66,30 @@ class PaymentService
             // Format phone number for Rwanda (250XXXXXXXXX)
             $formattedPhone = self::formatPhoneNumber($customerPhone);
             
-            // Build HdevPayment API URL
+            // Build HdevPayment API URL (exactly matching Python SDK)
             $apiUrl = sprintf(
-                '%s/%s/%s',
-                self::$apiBaseUrl,
+                'https://payment.hdevtech.cloud/api_pay/api/%s/%s',
                 self::$apiId,
                 self::$apiKey
             );
 
-            // Prepare payment data for HdevPayment API
-            // Based on the official Python SDK format
+            // Prepare payment data (exactly matching Python SDK format)
             $txRef = 'SWAP-' . $paymentId . '-' . time();
             $paymentData = [
                 'ref' => 'pay',                    // Required: action type
                 'tel' => $formattedPhone,          // Phone number to charge
                 'tx_ref' => $txRef,                // Transaction reference
-                'amount' => (int) $amount,         // Amount in RWF
+                'amount' => (int) $amount,         // Amount in RWF (integer)
                 'link' => self::getCallbackUrl(),  // Callback URL
             ];
 
             error_log("HDEV PAYMENT REQUEST: URL=$apiUrl, Data=" . json_encode($paymentData));
 
-            // Make API request to HdevPayment (form-encoded, not JSON)
+            // Make API request to HdevPayment (form-encoded POST, matching Python requests.post)
             $ch = curl_init($apiUrl);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($paymentData)); // Form-encoded
-            curl_setopt($ch, CURLOPT_HTTPHEADER, [
-                'Content-Type: application/x-www-form-urlencoded',
-                'Accept: application/json',
-            ]);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($paymentData)); // Form-encoded (like Python requests.post with data=)
             curl_setopt($ch, CURLOPT_TIMEOUT, 60);
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
             curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
@@ -101,7 +97,6 @@ class PaymentService
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $curlError = curl_error($ch);
-            $curlInfo = curl_getinfo($ch);
             curl_close($ch);
 
             // Log full response for debugging
@@ -116,46 +111,45 @@ class PaymentService
                 ];
             }
 
+            // Parse JSON response (matching Python response.json())
             $responseData = json_decode($response, true);
             
-            // Check for success based on HdevPayment response
-            // Success response typically contains transaction details
+            // Check for success based on HTTP status (matching Python response.raise_for_status())
             $isSuccess = false;
             $hdevPaymentId = $txRef; // Use our tx_ref as the identifier
             $message = 'Payment request sent';
             
-            // HdevPayment returns various formats - check for success indicators
+            // Success if HTTP 200-299 (matching Python raise_for_status behavior)
             if ($httpCode >= 200 && $httpCode < 300) {
-                // Check if response indicates success (not an error message)
-                $responseStr = is_string($response) ? strtolower($response) : '';
-                $hasError = strpos($responseStr, 'invalid') !== false 
-                         || strpos($responseStr, 'error') !== false
-                         || strpos($responseStr, 'failed') !== false;
+                $isSuccess = true;
+                $message = 'Payment request sent to customer phone. Please enter your Mobile Money PIN.';
                 
-                if (!$hasError) {
-                    $isSuccess = true;
-                    $message = 'Payment request sent to customer phone. Please enter your Mobile Money PIN.';
-                    
-                    // Extract transaction ID if available
-                    if (is_array($responseData)) {
-                        $hdevPaymentId = $responseData['tx_ref'] 
-                            ?? $responseData['transaction_id'] 
-                            ?? $responseData['id'] 
-                            ?? $txRef;
-                    }
-                } else {
-                    $message = is_string($response) ? $response : 'Payment service error';
+                // Extract transaction ID from response if available
+                if (is_array($responseData)) {
+                    $hdevPaymentId = $responseData['tx_ref'] 
+                        ?? $responseData['transaction_id'] 
+                        ?? $responseData['id'] 
+                        ?? $txRef;
                 }
             } else {
+                // Error response
                 $message = is_array($responseData) 
                     ? ($responseData['message'] ?? $responseData['error'] ?? 'API error')
                     : (is_string($response) ? $response : 'API returned error code: ' . $httpCode);
             }
 
-            // Update payment record
+            // Generate customer-facing payment URL with secure token
+            $paymentToken = substr(md5($paymentId . Config::SESSION_USER_KEY . time()), 0, 16);
+            $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+            $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+            $baseUrl = rtrim(\App\Config::BASE_URL, '/');
+            $customerPaymentUrl = $protocol . '://' . $host . $baseUrl . '/public/payment?id=' . $paymentId . '&token=' . $paymentToken;
+
+            // Update payment record with URL and token
             Payment::update($paymentId, [
                 'payment_status' => $isSuccess ? 'initiated' : 'failed',
                 'hdev_payment_id' => $hdevPaymentId,
+                'payment_url' => $customerPaymentUrl,
                 'initiated_at' => date('Y-m-d H:i:s'),
                 'provider_response' => json_encode([
                     'http_code' => $httpCode,
@@ -165,6 +159,33 @@ class PaymentService
                     'tx_ref' => $txRef,
                 ]),
             ]);
+
+            // Send SMS notification to customer with payment link
+            if ($isSuccess) {
+                try {
+                    // Get payment details for SMS
+                    $payment = Payment::findById($paymentId);
+                    if ($payment) {
+                        $amountFormatted = number_format($amount, 0, '.', ',');
+                        $voucherCode = substr($voucherId, 0, 8);
+                        $smsMessage = "Hello! Please pay your service charge of {$amountFormatted} RWF for voucher {$voucherCode}.\n\nClick to pay: {$customerPaymentUrl}\n\nEnter your Mobile PIN to complete payment.\n\nThank you!";
+                        
+                        // Send SMS via NotificationService
+                        NotificationService::sendPaymentNotification(
+                            (int)$payment['user_id'],
+                            $voucherId,
+                            $customerPhone,
+                            $smsMessage,
+                            $customerPaymentUrl
+                        );
+                        
+                        error_log("PAYMENT SMS: Sent payment link to {$customerPhone} for payment #{$paymentId}");
+                    }
+                } catch (\Exception $smsError) {
+                    // Log SMS error but don't fail payment initiation
+                    error_log("PAYMENT SMS ERROR: Failed to send SMS for payment #{$paymentId}: " . $smsError->getMessage());
+                }
+            }
 
             return [
                 'success' => $isSuccess,
@@ -263,8 +284,10 @@ class PaymentService
     }
 
     /**
-     * Verify payment status from HdevPayment API and update database
-     * Uses the get_pay format from the Python SDK
+     * Verify payment status from HdevPayment API (get_pay method)
+     * Matches Python SDK format exactly:
+     * url = f'https://payment.hdevtech.cloud/api_pay/api/{api_id}/{api_key}'
+     * data = {'ref': 'read', 'tx_ref': transaction_ref}
      */
     public static function verifyPayment(string $hdevPaymentId, int $paymentId = null): ?array
     {
@@ -274,30 +297,26 @@ class PaymentService
         }
 
         try {
-            // Build verification URL for HdevPayment API
+            // Build verification URL (exactly matching Python SDK)
             $verifyUrl = sprintf(
-                '%s/%s/%s',
-                self::$apiBaseUrl,
+                'https://payment.hdevtech.cloud/api_pay/api/%s/%s',
                 self::$apiId,
                 self::$apiKey
             );
 
-            // Use the 'read' ref to check payment status (from Python SDK)
+            // Use the 'read' ref to check payment status (matching Python get_pay)
             $postData = [
                 'ref' => 'read',
                 'tx_ref' => $hdevPaymentId,
             ];
 
+            // Make API request (matching Python requests.post with data=)
             $ch = curl_init($verifyUrl);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($postData));
+            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($postData)); // Form-encoded
             curl_setopt($ch, CURLOPT_TIMEOUT, 30);
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_HTTPHEADER, [
-                'Content-Type: application/x-www-form-urlencoded',
-                'Accept: application/json',
-            ]);
             
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);

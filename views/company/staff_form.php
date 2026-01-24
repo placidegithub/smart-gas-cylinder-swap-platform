@@ -72,15 +72,35 @@ $isEdit = !empty($staff);
                             </label>
                             <select class="form-select" id="branch_id" name="branch_id">
                                 <option value="">-- No specific branch --</option>
+                                <?php 
+                                // Get current branch assignment for editing
+                                $currentBranchId = null;
+                                if ($isEdit && isset($staff['id'])) {
+                                    $pdo = \App\Core\Database::connection();
+                                    $stmt = $pdo->prepare('SELECT branch_id FROM branch_staff WHERE user_id = :user_id AND is_active = 1 LIMIT 1');
+                                    $stmt->execute(['user_id' => $staff['id']]);
+                                    $branchAssignment = $stmt->fetch(PDO::FETCH_ASSOC);
+                                    $currentBranchId = $branchAssignment['branch_id'] ?? null;
+                                }
+                                ?>
                                 <?php foreach ($branches as $branch): ?>
                                     <option value="<?= $branch['id'] ?>" 
-                                            <?= (isset($staff['branch_id']) && $staff['branch_id'] == $branch['id']) || 
+                                            <?= ($currentBranchId == $branch['id']) || 
                                                 (isset($_POST['branch_id']) && $_POST['branch_id'] == $branch['id']) ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($branch['name']) ?> (<?= htmlspecialchars($branch['district']) ?>)
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                             <small class="form-text text-muted">Optional - assign staff to a specific branch</small>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label for="position" class="form-label">
+                                <i class="bi bi-briefcase"></i> Position/Title
+                            </label>
+                            <input type="text" class="form-control" id="position" name="position" 
+                                   placeholder="e.g., Manager, Clerk, Operator"
+                                   value="<?= htmlspecialchars($staff['position'] ?? $_POST['position'] ?? 'Staff') ?>">
+                            <small class="form-text text-muted">Staff position at the branch</small>
                         </div>
                     </div>
 

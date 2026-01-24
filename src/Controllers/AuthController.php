@@ -25,18 +25,19 @@ class AuthController extends BaseController
 
     public function login(): void
     {
-        $phone = trim($_POST['phone'] ?? '');
+        $identifier = trim($_POST['phone'] ?? '');
         $password = trim($_POST['password'] ?? '');
 
-        if ($phone === '' || $password === '') {
-            $_SESSION['auth_error'] = 'Phone and password are required.';
+        if ($identifier === '' || $password === '') {
+            $_SESSION['auth_error'] = 'Phone/Email and password are required.';
             $this->redirect('/login');
         }
 
         $pdo = Database::connection();
 
-        $stmt = $pdo->prepare('SELECT * FROM users WHERE phone = :phone AND is_active = 1 LIMIT 1');
-        $stmt->execute(['phone' => $phone]);
+        // Support both phone and email login
+        $stmt = $pdo->prepare('SELECT * FROM users WHERE (phone = :identifier OR email = :identifier) AND is_active = 1 LIMIT 1');
+        $stmt->execute(['identifier' => $identifier]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$user) {

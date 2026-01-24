@@ -402,11 +402,19 @@ class VoucherController extends BaseController
         // Get notification records for this voucher (for evidence/proof)
         $notifications = Notification::findByVoucher($voucherId);
 
+        // Get payment information for this voucher
+        $payment = Payment::findByVoucherId($voucherId);
+
+        // Get company information
+        $company = Company::findById($voucher['company_id']);
+
         $this->render('vouchers/view', [
             'title' => 'Voucher Details',
             'voucher' => $voucher,
             'qrUrl' => $qrUrl,
             'notifications' => $notifications,
+            'payment' => $payment,
+            'company' => $company,
         ]);
     }
 

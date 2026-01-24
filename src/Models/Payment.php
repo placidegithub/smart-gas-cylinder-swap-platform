@@ -193,5 +193,80 @@ class Payment
             'total_amount' => (float) ($totalAmount['total'] ?? 0),
         ];
     }
+
+    /**
+     * Get payments filtered by company ID
+     */
+    public static function getByCompany(int $companyId, ?string $status = null, int $limit = 100): array
+    {
+        $pdo = Database::connection();
+        
+        $sql = '
+            SELECT p.*, 
+                   sv.id as voucher_id,
+                   u.full_name as customer_name, u.phone as customer_phone,
+                   ct.name as cylinder_type_name, ct.capacity_kg,
+                   c.name as company_name,
+                   b.name as branch_name,
+                   creator.full_name as created_by_name
+            FROM payments p
+            LEFT JOIN swap_vouchers sv ON p.swap_voucher_id = sv.id
+            LEFT JOIN branches b ON sv.source_branch_id = b.id
+            LEFT JOIN users u ON p.user_id = u.id
+            LEFT JOIN cylinder_types ct ON p.cylinder_type_id = ct.id
+            LEFT JOIN companies c ON sv.company_id = c.id
+            LEFT JOIN users creator ON p.created_by_user_id = creator.id
+            WHERE b.company_id = :company_id
+        ';
+        
+        $params = ['company_id' => $companyId];
+        if ($status) {
+            $sql .= ' AND p.payment_status = :status';
+            $params['status'] = $status;
+        }
+        
+        $sql .= ' ORDER BY p.created_at DESC LIMIT :limit';
+        
+        $stmt = $pdo->prepare($sql);
+        $stmt->bindValue(':company_id', $companyId, PDO::PARAM_INT);
+        if ($status) {
+            $stmt->bindValue(':status', $status, PDO::PARAM_STR);
+        }
+        $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $stmt->execute();
+        
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Get payment statistics for a specific company
+     */
+    public static function getStatsByCompany(int $companyId): array
+    {
+        $pdo = Database::connection();
+        
+        $sql = '
+            SELECT 
+                COUNT(*) as total,
+                SUM(CASE WHEN p.payment_status = \'completed\' THEN 1 ELSE 0 END) as completed,
+                SUM(CASE WHEN p.payment_status IN (\'pending\', \'initiated\') THEN 1 ELSE 0 END) as pending,
+                SUM(CASE WHEN p.payment_status = \'completed\' THEN p.amount ELSE 0 END) as total_amount
+            FROM payments p
+            JOIN swap_vouchers sv ON p.swap_voucher_id = sv.id
+            JOIN branches b ON sv.source_branch_id = b.id
+            WHERE b.company_id = :company_id
+        ';
+        
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute(['company_id' => $companyId]);
+        $result = $stmt->fetch(PDO::FETCH_ASSOC);
+        
+        return [
+            'total' => (int) ($result['total'] ?? 0),
+            'completed' => (int) ($result['completed'] ?? 0),
+            'pending' => (int) ($result['pending'] ?? 0),
+            'total_amount' => (float) ($result['total_amount'] ?? 0),
+        ];
+    }
 }
 

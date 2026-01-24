@@ -14,6 +14,13 @@ class DashboardController extends BaseController
     public function index(): void
     {
         $user = $_SESSION[Config::SESSION_USER_KEY] ?? null;
+        
+        // Redirect company admins to their company dashboard
+        if ($user && $user['role'] === 'company_admin' && !empty($user['company_id'])) {
+            $baseUrl = rtrim(Config::BASE_URL, '/');
+            header('Location: ' . $baseUrl . '/company/dashboard');
+            exit;
+        }
 
         $pdo = Database::connection();
 

@@ -85,11 +85,13 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                     <li class="nav-item">
                         <a class="nav-link" href="<?= $baseUrl ?>/vouchers/redeem">Redeem Voucher</a>
                     </li>
+                    <?php if ($currentUser['role'] === 'platform_admin' || $currentUser['role'] === 'staff'): ?>
                     <li class="nav-item">
                         <a class="nav-link" href="<?= $baseUrl ?>/payments/list">
                             <i class="bi bi-credit-card"></i> Payments
                         </a>
                     </li>
+                    <?php endif; ?>
                     <?php if ($currentUser['role'] === 'platform_admin'): ?>
                         <li class="nav-item dropdown">
                             <a class="nav-link dropdown-toggle" href="#" id="adminDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
@@ -122,6 +124,9 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
                                 </a></li>
                                 <li><a class="dropdown-item" href="<?= $baseUrl ?>/company/customers">
                                     <i class="bi bi-person-badge"></i> Customers
+                                </a></li>
+                                <li><a class="dropdown-item" href="<?= $baseUrl ?>/company/payments">
+                                    <i class="bi bi-credit-card"></i> Payments
                                 </a></li>
                                 <li><hr class="dropdown-divider"></li>
                                 <li><a class="dropdown-item" href="<?= $baseUrl ?>/company/profile">

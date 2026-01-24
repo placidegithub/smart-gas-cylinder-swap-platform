@@ -255,12 +255,12 @@ $baseUrl = rtrim(Config::BASE_URL, '/');
         <form method="post" action="<?= $baseUrl ?>/login">
             <div class="form-group-icon">
                 <label for="phone">
-                    <i class="bi bi-telephone-fill"></i> Phone Number
+                    <i class="bi bi-person-fill"></i> Phone or Email
                 </label>
                 <div class="input-wrapper">
-                    <i class="bi bi-phone input-icon"></i>
+                    <i class="bi bi-person input-icon"></i>
                     <input type="text" class="form-control" id="phone" name="phone"
-                           placeholder="+2507..." required autofocus>
+                           placeholder="+2507... or email@company.rw" required autofocus>
                 </div>
             </div>
             
